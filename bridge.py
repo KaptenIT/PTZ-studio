@@ -439,6 +439,7 @@ class Manager:
         self.proxy.multiview=self.gridcfg["rtsp"] and multiview.Image is not None
         self.proxy.sync(self.cameras)
         transport="udp" if self.proxy.policy["output"]=="udp" else "tcp"
+        self.monitor.frame=self.tally.frame
         self.grid=multiview.Grid(self.gridcfg,self.cameras,self.monitor,transport)
 
     def set_grid(self,data):
@@ -666,7 +667,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/production":
             m=self.server.manager
             mix=m.tally.mix
-            self.reply(200,dict(**m.monitor.sample(),mix={k:v for k,v in mix.config.items() if k!='password'},connections=mix.status))
+            self.reply(200,dict(**m.monitor.sample(),mix={k:v for k,v in mix.config.items() if k!='password'},connections=mix.status,
+                catalog=dict(mix.catalog,vmix=m.monitor.inputs),
+                frames={k:m.tally.frame(k,r) for k,r in list(m.cameras.items())}))
         elif self.path.startswith("/preview/"):
             m=self.server.manager
             with m.lock:
@@ -737,6 +740,7 @@ class Handler(BaseHTTPRequestHandler):
                     save_config(m.vmfile,dict(host=host))
                     m.monitor.states=""
                     m.monitor.message="Ansluter" if host else "Av"
+                    m.monitor.inputs=[]
                     m.monitor.host=host
                 return self.reply(200,{"ok":True})
             if req.get("action") == "access":

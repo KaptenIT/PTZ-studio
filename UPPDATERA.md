@@ -1,4 +1,12 @@
-# PTZ Studio 3.7 • RTSP till IRIZ
+# PTZ Studio 3.9
+
+Från 3.8.1 kör du i den nya uppackade katalogen som samma användare som tidigare
+
+    bash update.sh
+    systemctl --user restart ptz-studio
+
+Ladda om webbpanelen. Se TALLY.md och MULTIVIEW.md för mixerval och layouter.
+
 Se MULTIVIEW.md för installation av den nya videomultivyn och dess utgångar.
 
 ## Multiview och vMix
