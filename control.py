@@ -131,6 +131,8 @@ def camera_command(cfg,req):
     ip,user,password=credentials(cfg)
     cam=iriz.Axis(base(cfg),user,password,None)
     cmd=req['cmd']
+    if cmd=='sensor':
+        return dict(sensor=cam.sensor_report())
     if cmd=='position':
         pos=cam.ptz(query='position')
         return {key:pos.get(key,'?') for key in ('pan','tilt','zoom','focus','autofocus')}

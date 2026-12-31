@@ -878,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Kontrollera Axis-kanalen")
                 try: result=control.camera_command(cfg,req)
                 except Exception:
-                    message="WDR saknas eller kunde inte bekräftas via ONVIF" if req.get("cmd") in ("wdr","ON","OFF") else "Kontrollera kamerans gränser, preset och behörigheter"
+                    message="WDR saknas eller kunde inte bekräftas" if req.get("cmd") in ("wdr","ON","OFF") else "Kontrollera kamerans gränser, preset och behörigheter"
                     return self.reply(502,{"error":message})
                 return self.reply(200,result)
             if req.get("action") == "focus-status":
