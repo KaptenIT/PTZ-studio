@@ -2,7 +2,7 @@
 """RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
 import argparse
 import control
-import production
+import production, tally
 import relay
 import base64
 import ctypes
@@ -418,6 +418,7 @@ class Manager:
         self.monitor=production.Monitor()
         if self.vmfile.exists():
             self.monitor.host=json.loads(self.vmfile.read_text())["host"]
+        self.tally=tally.Hub(path.with_suffix(".tally.json"),self.monitor,self.cameras,save_config)
         self.proxy = relay.Relay(controller)
         self.accessfile=path.with_suffix(".rtsp.json")
         if self.accessfile.exists():
@@ -471,6 +472,7 @@ class Manager:
                 safe = {k: v for k, v in cfg.items() if k != "url"}
                 safe["audio_enabled"] = safe.pop("audio")
                 safe["id"] = key
+                safe["lamp"]=self.tally.public(key)
                 safe["source_host"] = urlsplit(cfg["url"]).hostname
                 safe.update(self.streams[key].status() if key in self.streams else
                             {"state": "stopped", "message": "Stoppad", "retries": 0})
@@ -539,6 +541,7 @@ class Manager:
                     self.streams[key] = Stream(previous)
                 raise
             self.cameras = new
+            self.tally.sync(new)
             self.proxy.sync(new)
             if ptz_change:
                 listener = self.listeners.pop(key, None)
@@ -553,6 +556,7 @@ class Manager:
         with self.lock:
             for listener in self.listeners.values():
                 listener.w.stop.set()
+            self.tally.close()
             self.monitor.stop.set()
             self.proxy.close()
             for stream in self.streams.values():
@@ -607,7 +611,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/":
             self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/production":
-            self.reply(200,self.server.manager.monitor.sample())
+            m=self.server.manager
+            mix=m.tally.mix
+            self.reply(200,dict(**m.monitor.sample(),mix={k:v for k,v in mix.config.items() if k!='password'},connections=mix.status))
         elif self.path.startswith("/preview/"):
             m=self.server.manager
             with m.lock:
@@ -641,6 +647,21 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") in ("mixers","lamp-config","lamp"):
+                m=self.server.manager
+                with m.lock:
+                    if req["action"]!="lamp":
+                        m.tally.settings(req,m.cameras)
+                        return self.reply(200,{"ok":True})
+                    lamp=m.tally.lamps[req["id"]]
+                if req["mode"] not in ("read","on","off","auto","test","follow"):
+                    raise ValueError("Felaktigt läge")
+                try:
+                    lamp.manual(req["mode"])
+                except Exception as exc:
+                    lamp.status=tally.error(exc)
+                    return self.reply(502,{"error":lamp.status})
+                return self.reply(200,{"ok":True})
             if req.get("action") == "focus-status":
                 manager=self.server.manager
                 with manager.lock:
