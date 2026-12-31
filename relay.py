@@ -56,6 +56,7 @@ def publish(folder, name):
 
 class Relay:
     def __init__(self, controller):
+        self.multiview=False
         self.controller=controller
         self.policy=dict(output='auto',auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
         self.sessions={}
@@ -79,6 +80,7 @@ class Relay:
     def sync(self, cameras):
         inputs={'cam'+str(c['ptz']):{k:c[k] for k in ('url','transport','relay')}
                 for c in cameras.values() if c['relay']!='off'}
+        if self.multiview: inputs["multiview"]={}
         for cfg in inputs.values():
             cfg['publisher']='udp' if self.policy['output']=='udp' else 'tcp'
         if inputs==self.inputs:
@@ -101,6 +103,7 @@ class Relay:
         paths={k:dict(runOnDemand=f'python3 relay.py {k} {self.rev[k]}',
                       runOnDemandCloseAfter='5s',runOnDemandStartTimeout='18s',
                       overridePublisher=False) for k in inputs}
+        if self.multiview: paths['multiview']=dict(overridePublisher=False)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             if not self.child:

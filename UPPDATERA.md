@@ -1,4 +1,5 @@
 # PTZ Studio 3.7 • RTSP till IRIZ
+Se MULTIVIEW.md för installation av den nya videomultivyn och dess utgångar.
 
 ## Multiview och vMix
 
