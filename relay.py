@@ -21,7 +21,10 @@ def access(data, previous):
         raise ValueError('Välj användarnamn med bokstäver a–z, siffror, punkt, bindestreck eller understreck.')
     if (auth or password) and (not isinstance(password,str) or not 1<=len(password)<=128 or not password.isascii() or not password.isprintable() or password.startswith(('sha256:','argon2:'))):
         raise ValueError('Ange ett lösenord med 1–128 skrivbara ASCII-tecken.')
-    return dict(auth=auth,user=user,password=password,ips=nets)
+    transport=data.get('output','auto')
+    if transport not in ('auto','tcp','udp'):
+        raise ValueError('Ogiltig proxytransport')
+    return dict(auth=auth,user=user,password=password,ips=nets,output=transport)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -33,6 +36,9 @@ def local_ip(controller):
     except OSError:
         return '0.0.0.0'
 
+PROFILES={'720p':(1280,720,25,'2M','3.1'), 'safe':(640,360,25,'1M','3.0'),
+          'low':(640,360,15,'512k','3.0'), 'legacy':(640,480,25,'1M','3.0')}
+
 def publish(folder, name):
     cfg = json.loads((Path(folder)/'inputs.json').read_text())[name]
     args = ['ffmpeg','-nostdin','-loglevel','error','-rtsp_transport',cfg['transport'],
@@ -40,16 +46,20 @@ def publish(folder, name):
     if cfg['relay']=='copy':
         args += ['-c:v','copy']
     else:
-        args += ['-vf','fps=25,scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p',
+        w,h,fps,rate,level=PROFILES[cfg['relay']]
+        args += ['-vf',f'fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p',
                  '-c:v','libx264','-preset','veryfast','-tune','zerolatency','-profile:v','baseline',
-                 '-level:v','3.1','-g','25','-sc_threshold','0','-b:v','2M','-maxrate','2M','-bufsize','2M']
-    args += ['-f','rtsp','-rtsp_transport','tcp','rtsp://127.0.0.1:8554/'+name]
+                 '-level:v',level,'-g',str((fps+1)//2),'-sc_threshold','0','-bf','0','-refs','1',
+                 '-x264-params','repeat-headers=1:aud=1','-b:v',rate,'-maxrate',rate,'-bufsize',rate]
+    args += ['-f','rtsp','-rtsp_transport',cfg['publisher'],'rtsp://127.0.0.1:8554/'+name]
     os.execvp(args[0],args)
 
 class Relay:
     def __init__(self, controller):
         self.controller=controller
-        self.policy=dict(auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
+        self.policy=dict(output='auto',auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
+        self.sessions={}
+        self.history={}
         self.token=secrets.token_hex(24)
         self.counts=None
         self.http=build_opener(ProxyHandler({}))
@@ -69,6 +79,8 @@ class Relay:
     def sync(self, cameras):
         inputs={'cam'+str(c['ptz']):{k:c[k] for k in ('url','transport','relay')}
                 for c in cameras.values() if c['relay']!='off'}
+        for cfg in inputs.values():
+            cfg['publisher']='udp' if self.policy['output']=='udp' else 'tcp'
         if inputs==self.inputs:
             return
         if not inputs:
@@ -93,7 +105,7 @@ class Relay:
             sock.bind(('127.0.0.1',0))
             if not self.child:
                 self.api='127.0.0.1:'+str(sock.getsockname()[1])
-        self.write('server.yml',dict(api=True,apiAddress=self.api,rtspAddress='0.0.0.0:8554',rtspTransports=['tcp','udp'],
+        self.write('server.yml',dict(api=True,apiAddress=self.api,rtspAddress='0.0.0.0:8554',rtspTransports=['tcp','udp'] if a['output']=='auto' else [a['output']],
                     rtpAddress='0.0.0.0:8000',rtcpAddress='0.0.0.0:8001',
                     rtmp=False,hls=False,webrtc=False,srt=False,authInternalUsers=users,paths=paths))
         self.inputs=inputs
@@ -104,10 +116,22 @@ class Relay:
 
     def read_counts(self):
         cred=base64.b64encode(('studio-api:'+self.token).encode()).decode()
-        req=Request('http://'+self.api+'/v3/paths/list',headers={'Authorization':'Basic '+cred})
+        req=Request('http://'+self.api+'/v3/rtspsessions/list?itemsPerPage=200',headers={'Authorization':'Basic '+cred})
         try:
             with self.http.open(req,timeout=.4) as res:
-                self.counts={item['name']:len(item.get('readers') or []) for item in json.load(res)['items']}
+                items=json.load(res)['items']
+            current={}
+            for item in items:
+                if item.get('state')!='read':
+                    continue
+                name=item['path']
+                entry=dict(peer=item['remoteAddr'],transport=item.get('transport') or '?',
+                           created=item['created'],sent=item.get('bytesSent',0),
+                           seen=time.strftime('%H:%M:%S'))
+                current.setdefault(name,[]).append(entry)
+                self.history[name]=entry
+            self.sessions=current
+            self.counts={k:len(v) for k,v in current.items()}
         except (OSError,ValueError,TypeError,KeyError):
             self.counts=None
 
@@ -120,7 +144,7 @@ class Relay:
             try:
                 with subprocess.Popen([binary,str(Path(self.temp.name)/'server.yml')],cwd=ROOT,
                        env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
-                    while not self.stop.wait(.5) and proc.poll() is None:
+                    while not self.stop.wait(.25) and proc.poll() is None:
                         self.state='Server igång'
                         self.read_counts()
                     if self.stop.is_set():

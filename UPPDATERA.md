@@ -1,13 +1,20 @@
-# PTZ Studio 3.3 • RTSP till IRIZ
+# PTZ Studio 3.4 • RTSP till IRIZ
 
-## RTSP-åtkomst i 3.3
+## Svart bild på IRIZ med 720p25
+
+Efter uppdatering, öppna Ändra på Kamera-1. Välj IRIZ Safe 640×360 i 25 fps och spara. Välj om kameran på kontrollern. Behåll rtsp://192.168.2.124:8554/cam1 om detta fortfarande är serverns adress. Ändra bara en inställning åt gången. Prova sedan IRIZ Low 640×360 i 15 fps och Legacy 640×480 i 25 fps. Legacy lägger till svarta fält för att behålla proportionerna. Alla omkodade profiler har H.264 Constrained Baseline, YUV420p, inga B-bilder och korta nyckelbildsintervall. FFmpeg konfigureras med repeat-headers och aud. Vidarebefordran behåller källans video.
+
+RTSP-åtkomst och transport styr alla proxyutgångar samtidigt. Auto tillåter TCP och UDP. Ett låst läge kan avvisas av en klient som saknar stöd. Byte bryter pågående proxyvisning. Inställningen Transport från kameran avser ingående trafik.
+
+Kamerakortet visar aktiva RTSP-läsare med adress, transport, starttid och skickad datamängd. När ingen längre är aktiv visas senast observerade session för samma kanal tills proxyns program avslutas. Historiken kan avse en tidigare profil. Mätning sker ungefär var 250 ms, så kortare anslutningar kan missas. Uppgifterna bekräftar inte avkodning.
+## RTSP-åtkomst och transport
 
 Efter uppdatering, öppna RTSP-åtkomst under nätverksinställningarna. Standard är inloggning av och tillåtna adresser 127.0.0.1, kontrollerns IP och 192.168.2.78. Anpassa listan till aktuella adresser. Om du tidigare redigerade relay.py manuellt ersätts ändringarna. Vill du tillåta båda näten, lägg till 192.168.2.0/24 och 192.168.9.0/24. Behåll 127.0.0.1 för lokal provning.
 
 Med inloggning på måste även tillåtna klienter ange det gemensamma proxykontot. Aktivera RTSP Auth i IRIZ och uppdatera uppgifterna där. Tomt lösenordsfält behåller det sparade lösenordet även efter avstängning. Uppgifterna lagras i klartext i cameras.rtsp.json med filrättighet 600. Använd ett separat lösenord på ett betrott nät. Ändrad åtkomst startar om proxyn och avbryter pågående proxyvisning.
 
 Kopiera RTSP-adress på kamerakortet ger länken utan inloggningsuppgifter. Antalet visar aktiva läsarsessioner, inte unika enheter. Panelen uppdateras ungefär varannan sekund. MediaMTX:s statistik-API använder en dynamisk lokal port med separat automatisk autentisering.
-## Från installerad 3.0–3.2 på Linux x86-64
+## Från installerad 3.0–3.3 på Linux x86-64
 
 Packa upp och öppna katalogen PTZ-Studio. Kör som samma användare som tidigare.
 

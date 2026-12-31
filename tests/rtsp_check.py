@@ -10,13 +10,20 @@ with tempfile.TemporaryDirectory() as d:
     cam=sp.Popen('ffmpeg -v error -re -f lavfi -i testsrc2=size=640x360:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -f rtsp -rtsp_transport tcp'.split()+[src])
     r=relay.Relay('192.168.2.119')
     try:
-        for mode,width in [('copy',640),('720p',1280)]:
+        for mode,width in [('copy',640),('720p',1280),('safe',640),('low',640),('legacy',640)]:
+            if mode in ('low','legacy'):
+                r.close()
+                r.policy['output']='udp' if mode=='low' else 'tcp'
             r.sync({'a':dict(url=src,transport='tcp',relay=mode,ptz=1)})
             time.sleep(1.3)
             print("Readers",r.counts,flush=True)
             print(r.state,flush=True)
-            data=sp.check_output('ffprobe -v error -analyzeduration 500000 -rtsp_transport tcp -show_entries stream=codec_name,width,height,profile,r_frame_rate -of json rtsp://127.0.0.1:8554/cam1'.split(),timeout=23)
-            print(data,flush=True)
+            transport='udp' if mode=='low' else 'tcp'
+            data=sp.check_output(f'ffprobe -v error -analyzeduration 500000 -rtsp_transport {transport} -show_entries stream=codec_name,width,height,profile,r_frame_rate -of json rtsp://127.0.0.1:8554/cam1'.split(),timeout=23)
+            info=json.loads(data)['streams'][0]
+            print(mode,info,flush=True)
+            if mode!='copy':
+                assert info['height']==relay.PROFILES[mode][1] and info['r_frame_rate']==str(relay.PROFILES[mode][2])+'/1'
             assert json.loads(data)['streams'][0]['width']==width
         for auth in [False,True]:
             if auth:
@@ -35,6 +42,7 @@ with tempfile.TemporaryDirectory() as d:
                 print('auth',auth,'readers',r.counts,flush=True)
                 assert r.counts['cam1']==1
             finally:
+                print(r.sessions,flush=True)
                 reader.kill()
                 reader.wait()
     finally:

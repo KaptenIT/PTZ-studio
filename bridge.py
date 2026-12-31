@@ -63,7 +63,7 @@ def validated(data):
     if type(slot) is not int or not 0 <= slot <= 10:
         raise ValueError("IRIZ-kanal måste vara 0–10.")
     mode = data.get("relay", "off")
-    if mode not in ("off","copy","720p") or (mode!="off" and not slot):
+    if mode not in ("off","copy",*relay.PROFILES) or (mode!="off" and not slot):
         raise ValueError("Välj en IRIZ-kanal för RTSP-proxyn.")
     return dict(relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
@@ -466,6 +466,9 @@ class Manager:
                 if cfg["relay"] != "off":
                     host = self.bind if self.bind != "0.0.0.0" else relay.local_ip(self.controller)
                     counts=self.proxy.counts
+                    route='cam'+str(cfg['ptz'])
+                    safe['sessions']=self.proxy.sessions.get(route,[]) if counts is not None else []
+                    safe['last_session']=self.proxy.history.get(route)
                     safe['readers']=counts.get('cam'+str(cfg['ptz']),0) if counts is not None else None
                     safe.update(proxy_url=f"rtsp://{host}:8554/cam{cfg['ptz']}", proxy_state=self.proxy.state)
                 listener = self.listeners.get(key)
