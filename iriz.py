@@ -140,6 +140,31 @@ class Axis:
         require(self.call('/axis-cgi/param.cgi?'+urlencode(args)).strip()=='OK',
                 'VAPIX nekade ändring av '+', '.join(changes))
 
+    def capture(self,field=None,target=None,expected=None):
+        """Read only the two capture definitions. Write one advertised choice at a time."""
+        keys={'frequency':'ImageSource.I0.CaptureFrequency','mode':'ImageSource.I0.Video.CaptureMode'}
+        url='/axis-cgi/param.cgi?'
+        state={}
+        xml=self.call(url+'action=listdefinitions&listformat=xmlschema&group=ImageSource.I0')
+        root=ET.fromstring(xml)
+        for name,path in keys.items():
+            param,=[e for e in root.iter() if e.tag.split('}')[-1]=='parameter'
+                    and e.get('name')==path.split('.')[-1]]
+            options={e.get('value'):e.get('niceValue') or e.get('value') for e in param.iter()
+                     if e.tag.split('}')[-1]=='entry' and e.get('value')}
+            state[name]=param.attrib['value']
+            state[name+'Options']=options
+        if field is None:
+            return state
+        require(field in keys and target in state[field+'Options'],'Formatet erbjuds inte')
+        require(expected==[state['frequency'],state['mode']],'Inställningarna har ändrats')
+        if target!=state[field]:
+            result=self.call(url+urlencode({'action':'update',keys[field]:target})).strip()
+            require(result=='OK','Kameran nekade ändringen')
+            state=self.capture()
+            require(state[field]==target,'Ändringen är ännu inte bekräftad')
+        return state
+
     def sensor_report(self):
         values=self.sensor()
         lines=[self.sensor_model+' · '+self.sensor_fw]
@@ -561,6 +586,21 @@ class Bridge:
         elif op==0x3d:
             require(p in (bytes([2]),bytes([3])))
             c.wdr('ON' if p[0]==2 else 'OFF')
+        elif op==0x23:
+            require(p in (bytes([1]),bytes([2])),'Flicker Off ändrar inte kamerafrekvensen')
+            hz={1:'50Hz',2:'60Hz'}[p[0]]
+            gate=getattr(self,'gate',None)
+            require(gate is not None,'Aktivera frekvensbyte i webbpanelen')
+            require(gate.cap_lock.acquire(blocking=False),'Formatkontroll pågår')
+            try:
+                grant=gate.grant
+                require(grant and grant[0]==hz and time.monotonic()<grant[1],
+                        'Tillåt vald frekvens i webbpanelen först')
+                gate.grant=None
+                require(not self.running,'Stoppa rörelsen före formatbyte')
+                c.capture('frequency',hz,grant[2])
+            finally:
+                gate.cap_lock.release()
         elif op==0x33:
             c.ptz(backlight={2:'on',3:'off'}[p[0]])
         elif op==0x3f:
@@ -683,7 +723,7 @@ def serve(a,bridge):
                 cache[addr,raw]=(time.monotonic(),data)
             sock.sendto(data,addr)
             if isinstance(bridge,Bridge) and len(b)>=5 and b[2]==4:
-                name={0x39:"Exponering",0x58:"AF-känslighet",0xa1:"Ljusstyrka",0xa4:"Rotation",
+                name={0x23:"Kamerafrekvens",0x39:"Exponering",0x58:"AF-känslighet",0xa1:"Ljusstyrka",0xa4:"Rotation",
                       0x0a:"Slutarratt",0x0c:"Gainratt",0x4c:"Gain",0x3d:"WDR",8:"Fokusratt",0x38:"AF",0x48:"Fokus",0x35:"WB",0x10:"One Push",
                       3:"R-ratt",4:"B-ratt",0x43:"R-Gain",0x44:"B-Gain",
                       0x4a:"Slutartid",0x4b:"Iris"}.get(b[3])

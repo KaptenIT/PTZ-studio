@@ -2,7 +2,7 @@
 from ipaddress import IPv4Address
 from types import SimpleNamespace
 from urllib.parse import urlsplit, unquote
-import threading
+import threading, time
 import iriz,ptz_outputs
 
 def address(value):
@@ -70,7 +70,7 @@ class Listener:
         self.step=cfg["focus_step"]
         self.ip, self.user, self.password = credentials(cfg)
         self.w = SimpleNamespace(bind=bind, controller=controller, port=52380+cfg['ptz'],
-                                 stop=threading.Event(), last='', status='Startar', error='')
+                                 cap_lock=threading.Lock(), grant=None, stop=threading.Event(), last='', status='Startar', error='')
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -101,6 +101,7 @@ class Listener:
                     camera.limits = {}
                 bridge = iriz.Bridge(camera, 2)
                 w.error = ''
+                bridge.gate=w
                 bridge.focus_step=self.step
                 iriz.serve(w, bridge)
             except Exception as exc:
@@ -127,10 +128,25 @@ def interfaces():
         return {}
 
 
-def camera_command(cfg,req):
+def camera_command(cfg,req,gate=None):
     ip,user,password=credentials(cfg)
     cam=iriz.Axis(base(cfg),user,password,None)
     cmd=req['cmd']
+    if cmd in ('capture','set-capture'):
+        iriz.require(gate is not None)
+        with gate.cap_lock:
+            gate.grant=None
+            if cmd=='capture':
+                return dict(capture=cam.capture())
+            field,target,expected=req['field'],req['target'],req['expected']
+            iriz.require(req.get('confirm') is True and field in ('arm','mode','frequency'))
+            if field=='arm':
+                state=cam.capture()
+                iriz.require(target in ('50Hz','60Hz') and target in state['frequencyOptions'])
+                iriz.require(expected==[state['frequency'],state['mode']])
+                gate.grant=(target,time.monotonic()+30,expected)
+                return dict(armed=True)
+            return dict(capture=cam.capture(field,target,expected))
     if cmd=='sensor':
         return dict(sensor=cam.sensor_report())
     if cmd=='position':
