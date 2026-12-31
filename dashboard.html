@@ -130,7 +130,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <label>ATEM · IPv4<input id="atemh"></label><span class="help">Lämna IP tom för att koppla från. vMix ställs in i formuläret för vMix.</span><button id="mixsave" disabled>Spara anslutningar</button></form></details>
 <dialog id="controls" style="background:#141f2b;color:white;max-width:min(500px,96vw);border:1px solid #425262;border-radius:16px">
 <form method="dialog"><h2 id="controlname"></h2>
-<output id="controlmsg" aria-live="polite"></output>
+<button type="button" data-cmd="sensor">Läs sensorvärden</button><output style="white-space:pre-line;display:block;max-height:34vh;overflow:auto" id="controlmsg" aria-live="polite"></output>
 <div class="buttons"><button type="button" data-cmd="position">Läs position</button><button type="button" data-cmd="home">Hem</button></div>
 <span class="help">Pan och tilt i grader. Zoom anges i kamerans egna steg. Lämna tomt för oförändrat.</span>
 <div class="formrow"><label>Pan<input id="cpan" type="number" step="any"></label><label>Tilt<input id="ctilt" type="number" step="any"></label><label>Zoom<input id="czoom" type="number"></label></div>
@@ -199,7 +199,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.4</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.5</footer>
 </main>
 <script>
 "use strict";
@@ -241,7 +241,7 @@ for(const b of commands)b.onclick=async()=>{
  const out=$("controlmsg");out.textContent="Väntar på kameran…";
  try{
   const x=await sendTally(data);
-  if(c===controlled)out.textContent=x.names?x.names.join(", ")||"Inga IRIZ-presets rapporterade":x.wdr?"WDR · "+x.wdr:x.ok?"Kommandot skickat":"Pan "+x.pan+"° · Tilt "+x.tilt+"° · Zoom "+x.zoom+" · Fokus "+x.focus
+  if(c===controlled)out.textContent=x.sensor?x.sensor:x.names?x.names.join(", ")||"Inga IRIZ-presets rapporterade":x.wdr?"WDR · "+x.wdr:x.ok?"Kommandot skickat":"Pan "+x.pan+"° · Tilt "+x.tilt+"° · Zoom "+x.zoom+" · Fokus "+x.focus
  }catch(e){if(c===controlled)out.textContent=e.message}
  finally{commands.forEach(x=>x.disabled=false)}
 };
@@ -338,7 +338,7 @@ function render(){
    const replies=Object.entries(c.visca_feedback||{});
    if(!replies.length)left.append(el("div","message","Väntar på fokus, vitbalans eller exponering från IRIZ"));
    for(const [key,val] of replies)left.append(el("div","message",key+" · "+val));
-   left.append(button("Positioner och WDR",()=>openControls(c)));
+   left.append(button("Positioner, WDR och sensor",()=>openControls(c)));
    left.append(button("Läs fokus",async()=>{
     try{
      const x=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"focus-status",id:c.id})});

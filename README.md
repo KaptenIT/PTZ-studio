@@ -1,5 +1,6 @@
-# PTZ Studio 4.4 för Linux
+# PTZ Studio 4.5 för Linux
 
+Läs [Nytt i 4.5](NYTT-4.5.md) för sensorvärden och IRIZ-kommandon.
 Läs [Nytt i 4.4](NYTT-4.4.md) för vitbalans och felsökning av IRIZ-displayen.
 Se NYTT-4.2.md för kapacitetstest och val av styrprotokoll.
 Läs även NYTT-4.1.md för att välja SDI-profil och öppna den klassiska vyn.

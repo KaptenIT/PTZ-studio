@@ -96,7 +96,156 @@ class Axis:
         {content}</i:{op}></s:Body></s:Envelope>"""
         return self.request_xml(xml,op)
 
+    def sensor(self,optional_defs=False):
+        group='ImageSource.I0.Sensor'
+        url='/axis-cgi/param.cgi?'
+        if not hasattr(self,'sensor_defs') or not (optional_defs or self.sensor_defs):
+            try:
+                xml=self.call(url+'action=listdefinitions&listformat=xmlschema&group='+group)
+                root=ET.fromstring(xml)
+            except (ET.ParseError,HTTPError):
+                require(optional_defs,'Kunde inte läsa sensorns parameterdefinitioner')
+                root=ET.Element('empty')
+            for el in root.iter():
+                el.tag=el.tag.split('}')[-1]
+            self.sensor_model=root.findtext('model','Axis')
+            self.sensor_fw=root.findtext('firmwareVersion','')
+            self.sensor_defs={n.get('name','').split('.')[-1].lower():n for n in root.iter('parameter')}
+        text=self.call(url+'action=list&group='+group)
+        values={}
+        for line in text.splitlines():
+            key,sep,val=line.partition('=')
+            key=key.removeprefix('root.')
+            if sep and key.startswith(group+'.'):
+                values[key.split('.')[-1]]=val.strip()
+        require(values,'VAPIX saknar läsbara sensorvärden')
+        return values
+
+    def choices(self,key):
+        node=self.sensor_defs.get(key.lower())
+        return {e.get('value'):e.get('niceValue',e.get('value'))
+                for e in node.iter('entry')} if node is not None else {}
+
+    def set_sensor(self,values,**changes):
+        args={'action':'update'}
+        for key,value in changes.items():
+            value=str(value)
+            require(key in values and key.lower() in self.sensor_defs,'VAPIX saknar '+key)
+            num=self.sensor_defs[key.lower()].find('.//int')
+            if num is None:
+                require(value in self.choices(key),'Kameran saknar '+key+' '+value)
+            else:
+                require(int(num.get('min'))<=int(value)<=int(num.get('max')))
+            args['ImageSource.I0.Sensor.'+key]=value
+        require(self.call('/axis-cgi/param.cgi?'+urlencode(args)).strip()=='OK',
+                'VAPIX nekade ändring av '+', '.join(changes))
+
+    def sensor_report(self):
+        values=self.sensor()
+        lines=[self.sensor_model+' · '+self.sensor_fw]
+        for key in ('Exposure','ExposureAutoMode','ExposureManualMode','Shutter','Gain',
+                    'Iris','Bright','Brightness','WhiteBalance','WhiteBalanceManualR',
+                    'WhiteBalanceManualB','WDR','VideoRotation','AutoFocusSensitivity'):
+            if key in values:
+                options=self.choices(key)
+                current=options.get(values[key],values[key])
+                if options and len(options)<=10:
+                    current+=' ('+', '.join(options)+')'
+                lines.append(key+' · '+current)
+        return '\n'.join(lines)
+
+    def exposure(self,code=None):
+        modes={0:('auto','auto'),3:('manual','manual'),10:('auto','shutter'),
+               11:('auto','iris'),13:('manual','bright')}
+        if not getattr(self,'no_imaging',False) and code in (None,0,3):
+            try:
+                if code is None:
+                    return {'AUTO':0,'MANUAL':3}[self.settings().findtext('Exposure/Mode')]
+                return self.write('Exposure',{0:'AUTO',3:'MANUAL'}[code])
+            except ValueError as exc:
+                if 'NoImagingForSource' not in str(exc):
+                    raise
+                self.no_imaging=True
+        v=self.sensor()
+        if code is None:
+            mode=v['Exposure']
+            sub=v['Exposure'+mode.title()+'Mode']
+            if (mode,sub)==('manual','shutter'):
+                return 3
+            return {pair:k for k,pair in modes.items()}[mode,sub]
+        require(code in modes,'Okänt exponeringsläge')
+        mode,sub=modes[code]
+        self.set_sensor(v,Exposure=mode,**{'Exposure'+mode.title()+'Mode':sub})
+
+    def level(self,k,action=None):
+        if not getattr(self,'no_imaging',False):
+            try:
+                return self.image(k,action)
+            except ValueError as exc:
+                if 'NoImagingForSource' not in str(exc):
+                    raise
+                self.no_imaging=True
+        v=self.sensor()
+        key={10:'Shutter',12:'Gain',2:'Sharpness'}[k]
+        steps=list(self.choices(key))
+        if key=='Sharpness':
+            steps=[str(round(i*100/15)) for i in range(16)]
+        require(steps and key in v,'Sensor saknar '+key)
+        if key=='Shutter':
+            require(len(steps)==22 and steps[0]=='100' and steps[-1]=='0',
+                    'Okänd slutartidsskala')
+        idx=min(range(len(steps)),key=lambda i:abs(int(steps[i])-int(v[key])))
+        if action is None:
+            return digits(idx)
+        if key in ('Shutter','Gain'):
+            manual=v.get('Exposure')=='manual'
+            priority=v.get('ExposureAutoMode')=='shutter' and key=='Shutter'
+            require((manual and v.get('ExposureManualMode') in (('manual','shutter') if key=='Shutter' else ('manual',))) or
+                    (not manual and priority),'Välj Mode-M eller lämpligt prioritetsläge först')
+        if action in ('+','-'):
+            idx=clamp(idx+(1 if action=='+' else -1),0,len(steps)-1)
+        elif action=='reset':
+            raise ValueError('Kameran anger inget standardvärde för '+key)
+        else:
+            require(0<=action<len(steps))
+            idx=action
+        self.set_sensor(v,**{key:steps[idx]})
+
+    def panel(self,op,p=None):
+        v=self.sensor()
+        if op==0xa1:
+            val=int(v['Brightness'])
+            if p is None:
+                return digits(val)
+            require(number(p) in (0,1))
+            self.set_sensor(v,Brightness=clamp(val+(1 if number(p) else -1),0,100))
+            return
+        key,modes={0x58:('AutoFocusSensitivity',{1:'high',2:'normal',3:'low'}),
+                   0xa4:('VideoRotation',{0:'0',3:'180'})}[op]
+        if p is None:
+            return bytes([{value:code for code,value in modes.items()}[v[key]]])
+        require(len(p)==1 and p[0] in modes,'Läget stöds inte för '+key)
+        self.set_sensor(v,**{key:modes[p[0]]})
+
+
     def wdr(self,mode=None):
+        if not getattr(self,'no_imaging',False):
+            try:
+                return self.onvif_wdr(mode)
+            except ValueError as exc:
+                if 'NoImagingForSource' not in str(exc):
+                    raise
+                self.no_imaging=True
+        v=self.sensor()
+        if mode is not None:
+            require(mode in ('ON','OFF'))
+            self.set_sensor(v,WDR=mode.lower())
+            v=self.sensor()
+        result=v['WDR'].upper()
+        require(result in ('ON','OFF') and mode in (None,result),'WDR kunde inte bekräftas')
+        return result
+
+    def onvif_wdr(self,mode=None):
         group='WideDynamicRange'
         if mode is not None:
             require(mode in ('ON','OFF'))
@@ -136,7 +285,12 @@ class Axis:
 
     def white(self,k,action=None):
         """Use the VAPIX sensor only for an explicit unsupported-source fault."""
-        if not getattr(self,'no_imaging',False):
+        if not k and action in (1,2):
+            v=self.sensor()
+            self.set_sensor(v,WhiteBalance={1:'fixed_indoor',2:'fixed_outdoor1'}[action])
+            self.vapix_wb=True
+            return
+        if not getattr(self,'no_imaging',False) and not getattr(self,'vapix_wb',False):
             try:
                 if k in (3,4):
                     return self.image(k,action)
@@ -144,9 +298,10 @@ class Axis:
                     return {'AUTO':0,'MANUAL':5}[self.settings().findtext('WhiteBalance/Mode')]
                 if action=='lock':
                     return self.lock_white()
-                if action=='measure':
+                if action in ('measure','select'):
                     modes={e.text for e in self.opts().findall('WhiteBalance/Mode')}
                     require({'AUTO','MANUAL'}<=modes, 'One Push kräver AUTO och MANUAL')
+                if action=='select': return
                 return self.write('WhiteBalance','MANUAL' if action==5 else 'AUTO')
             except ValueError as exc:
                 if 'NoImagingForSource' not in str(exc):
@@ -157,34 +312,20 @@ class Axis:
     def sensor_white(self,k,action):
         group='ImageSource.I0.Sensor'
         url='/axis-cgi/param.cgi?'
-        text=self.call(url+'action=list&group='+group)
-        values={}
-        for line in text.splitlines():
-            key,sep,val=line.partition('=')
-            prefix=group+'.'
-            key=key.removeprefix('root.')
-            if sep and key.startswith(prefix):
-                values[key[len(prefix):].lower()]=(key,val.strip())
+        values={k.lower():(group+'.'+k,v) for k,v in self.sensor(optional_defs=True).items()}
         require('whitebalance' in values,'VAPIX saknar WhiteBalance för kontot. Kontrollera Sensor och behörighet.')
         mode_key,mode=values['whitebalance']
         if not k and action is None:
-            return {'auto':0,'manual':5,'hold':3}[mode.lower()]
-        if not hasattr(self,'sensor_defs'):
-            try:
-                root=ET.fromstring(self.call(url+'action=listdefinitions&listformat=xmlschema&group='+group))
-            except (ET.ParseError,HTTPError):
-                root=ET.Element('empty')
-            for el in root.iter():
-                el.tag=el.tag.split('}')[-1]
-            self.sensor_defs={n.get('name','').split('.')[-1].lower():n for n in root.iter('parameter')}
+            return {'auto':0,'manual':5,'hold':3,'fixed_indoor':1,'fixed_outdoor1':2,'fixed_outdoor2':2}[mode.lower()]
         wb=self.sensor_defs.get('whitebalance',ET.Element('empty'))
         modes={e.get('value','').lower():e.get('value') for e in wb.iter('entry')}
         v59={'whitebalancemanualr','whitebalancemanualb'}<=values.keys()
         if not modes and v59:
             modes={'manual':'manual','auto':'auto'}
         target='manual' if k or action==5 else 'hold' if action=='lock' else 'auto'
-        if action=='measure':
-            require('hold' in modes,'VAPIX saknar hold för One Push')
+        if action in ('measure','select'):
+            require('hold' in modes and 'auto' in modes,'VAPIX saknar auto eller hold för One Push')
+            if action=='select': return
         require(target in modes,'VAPIX saknar vitbalansläget '+target)
         updates={mode_key:modes[target]}
         if k:
@@ -334,13 +475,20 @@ class Bridge:
             if op in (0x47,0x48):
                 return c.lens('Zoom' if op==0x47 else 'Focus')
             if op in (0x38,0x33):
-                return bytes([2 if c.ptz(query='position')[{0x38:'autofocus',0x33:'backlight'}[op]]=='on' else 3])
+                key={0x38:'autofocus',0x33:'backlight'}[op]
+                state=c.ptz(query='position').get(key)
+                require(state in ('on','off'),'Kameran rapporterar inte '+key)
+                return bytes([2 if state=='on' else 3])
             if op in (0x35,0x39):
                 wb=op==0x35
                 if wb:
                     return bytes([3 if self.one_push else c.white(0)])
-                mode=c.settings().findtext('Exposure/Mode')
-                return bytes([{'AUTO':0,'MANUAL':3}[mode]])
+                return bytes([c.exposure()])
+            if op in (0x58,0xa1,0xa4):
+                require(not p)
+                return c.panel(op)
+            if op in (0x42,0x4a,0x4c):
+                return c.level(op-64)
             if op-64 in fields:
                 if op==0x4b and 'MinIris' in c.limits:
                     return c.lens('Iris')
@@ -425,9 +573,9 @@ class Bridge:
                 res=c.call('/axis-cgi/com/ptzconfig.cgi?'+urlencode({key:f'IRIZ{n}'}))
                 require(not res.strip().lower().startswith(('error','<')),res[:120])
         elif op==0x35:
-            require(p in (b'\x00',b'\x03',b'\x05'), 'Okänt WB-läge')
+            require(len(p)==1 and p[0] in (0,1,2,3,5), 'Okänt WB-läge')
             if p==b'\x03':
-                # VISCA mode selection is separate from the trigger.
+                c.white(0,'select')
                 self.one_push=True
             else:
                 c.white(0,p[0])
@@ -440,8 +588,10 @@ class Bridge:
             self.lock_at=time.monotonic()+2
             self.wb_result="One Push · mäter i AUTO"
         elif op==0x39:
-            mode={0:'AUTO',3:'MANUAL'}[p[0]]
-            c.write('Exposure',mode)
+            require(len(p)==1)
+            c.exposure(p[0])
+        elif op in (0x58,0xa1,0xa4):
+            c.panel(op,p)
         elif op in fields or op-64 in fields:
             k=op%64
             action=number(p) if op>=64 else {0:'reset',2:'+',3:'-'}[p[0]]
@@ -464,6 +614,8 @@ class Bridge:
                     self.lock_at=None
                     self.one_push=False
                     self.wb_result=""
+                elif k in (2,10,12):
+                    c.level(k,action)
                 else:
                     c.image(k,action)
         else:
@@ -531,7 +683,8 @@ def serve(a,bridge):
                 cache[addr,raw]=(time.monotonic(),data)
             sock.sendto(data,addr)
             if isinstance(bridge,Bridge) and len(b)>=5 and b[2]==4:
-                name={8:"Fokusratt",0x38:"AF",0x48:"Fokus",0x35:"WB",0x10:"One Push",
+                name={0x39:"Exponering",0x58:"AF-känslighet",0xa1:"Ljusstyrka",0xa4:"Rotation",
+                      0x0a:"Slutarratt",0x0c:"Gainratt",0x4c:"Gain",0x3d:"WDR",8:"Fokusratt",0x38:"AF",0x48:"Fokus",0x35:"WB",0x10:"One Push",
                       3:"R-ratt",4:"B-ratt",0x43:"R-Gain",0x44:"B-Gain",
                       0x4a:"Slutartid",0x4b:"Iris"}.get(b[3])
                 if name:
