@@ -72,6 +72,11 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(HTTPError): post("add",key="duplicate",camera={**BASE,"name":"New name"})
                 with self.assertRaises(HTTPError): urlopen(Request(base+"/api/cameras",headers={"Host":"evil.example"}))
                 with self.assertRaises(HTTPError): urlopen(Request(base+"/api/change",b"{}",{"Content-Type":"application/json"}))
+                self.assertEqual(post("read-url")["url"],BASE["url"])
+                updated=BASE["url"]+"?fps=25&audio=0"
+                post("edit",camera={"url":updated})
+                self.assertEqual(post("read-url")["url"],updated)
+                self.assertNotIn("secret",json.dumps(json.load(urlopen(base+"/api/cameras"))))
                 post("delete")
                 self.assertEqual(bridge.load_config(path),{})
                 http.password="a-long-test-password"

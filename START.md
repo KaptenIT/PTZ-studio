@@ -1,4 +1,4 @@
-# PTZ Studio 3.0 • Linux
+# PTZ Studio 3.1 • Linux
 
 En webbpanel för IRIZ och RTSP till NDI High Bandwidth. Installationen har egna sökvägar. Originalprogrammen finns kvar. Kör som samma vanliga användare som tidigare.
 
@@ -16,7 +16,7 @@ Ange ID axis-1, unikt NDI-namn och rtsp://ptz:LÖSENORD@192.168.2.111:554/axis-m
 
 IRIZ använder VISCAIP, LAN, Payload ON, bryggans IP (standard 192.168.2.78) och UDP 52381–52390 för kanal 1–10. Tillåt trafik från kontrollern 192.168.2.119, justerbar med --controller. RTSP i IRIZ går direkt till kameran. NDI överför bild och eventuellt ljud, PTZ går separat via VISCA. Inga NDI-PTZ-kommandon eller videoförhandsvisningar i panelen. Kontrollera att IRIZ sparar samma IP med olika portar. Fler samtidiga videoströmmar kräver tillräcklig CPU och nätkapacitet.
 
-Stoppa NDI lämnar styrningen aktiv. Välj Ändra och PTZ av för att stänga enbart styrningen. Tomt adressfält vid ändring behåller hela adressen. PTZ kräver samma konto för RTSP och Axis VAPIX via HTTP 80. Bildreglage via ONVIF kräver också motsvarande behörighet. Två sekunders mjukt rörelsestopp, som kan fördröjas eller utebli vid avbrott. Ha kamerans egen kontroll tillgänglig.
+Stoppa NDI lämnar styrningen aktiv. Välj Ändra och PTZ av för att stänga enbart styrningen. Ändra visar hela RTSP-adressen inklusive lösenord. Redigera och tryck Spara. PTZ kräver samma konto för RTSP och Axis VAPIX via HTTP 80. Bildreglage via ONVIF kräver också motsvarande behörighet. Två sekunders mjukt rörelsestopp, som kan fördröjas eller utebli vid avbrott. Ha kamerans egen kontroll tillgänglig.
 
 ## Drift
 
