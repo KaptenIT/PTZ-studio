@@ -2,6 +2,7 @@
 """RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
 import argparse
 import control
+import production
 import relay
 import base64
 import ctypes
@@ -68,7 +69,10 @@ def validated(data):
     step=data.get("focus_step",0)
     if type(step)!=int or step not in (0,10,40,100,-10,-40,-100):
         raise ValueError("Ogiltigt fokussteg")
-    return dict(focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+    vmix=data.get("vmix",0)
+    if type(vmix)!=int or not 0<=vmix<=1000:
+        raise ValueError("Ogiltigt vMix-ingångsnummer")
+    return dict(vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
 
 
@@ -410,6 +414,10 @@ class Manager:
         self.lock = threading.RLock()
         self.cameras = load_config(path)
         control.check(self.cameras)
+        self.vmfile=path.with_suffix(".vmix.json")
+        self.monitor=production.Monitor()
+        if self.vmfile.exists():
+            self.monitor.host=json.loads(self.vmfile.read_text())["host"]
         self.proxy = relay.Relay(controller)
         self.accessfile=path.with_suffix(".rtsp.json")
         if self.accessfile.exists():
@@ -516,7 +524,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k not in ("ptz","relay","focus_step")} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay","focus_step","vmix")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -545,6 +553,7 @@ class Manager:
         with self.lock:
             for listener in self.listeners.values():
                 listener.w.stop.set()
+            self.monitor.stop.set()
             self.proxy.close()
             for stream in self.streams.values():
                 stream.stop_event.set()
@@ -568,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -597,6 +606,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/production":
+            self.reply(200,self.server.manager.monitor.sample())
+        elif self.path.startswith("/preview/"):
+            m=self.server.manager
+            with m.lock:
+                cfg=m.cameras.get(self.path.split("?")[0][9:])
+            if not cfg or not cfg["ptz"]:
+                return self.reply(404,{})
+            try:
+                data=production.snapshot(cfg)
+            except Exception:
+                return self.reply(502,{})
+            self.reply(200,data,"image/jpeg")
         elif self.path == "/api/network":
             self.reply(200, self.server.manager.network())
         elif self.path == "/api/cameras":
@@ -631,6 +653,15 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     return self.reply(502, {"error":"Kunde inte läsa fokus från Axis."})
                 return self.reply(200, {key:pos.get(key,"?") for key in ("focus","autofocus","zoom")})
+            if req.get("action")=="vmix":
+                host=control.address(req["host"]) if req["host"] else ""
+                m=self.server.manager
+                with m.lock:
+                    save_config(m.vmfile,dict(host=host))
+                    m.monitor.states=""
+                    m.monitor.message="Ansluter" if host else "Av"
+                    m.monitor.host=host
+                return self.reply(200,{"ok":True})
             if req.get("action") == "access":
                 self.server.manager.set_access(req)
                 return self.reply(200, {"ok": True})

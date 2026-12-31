@@ -14,13 +14,27 @@ main{max-width:1220px;margin:auto;padding:32px 28px 48px}.top{display:flex;align
 button{border:1px solid var(--line);color:var(--text);background:var(--surface2);border-radius:8px;padding:8px 11px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.primary{background:var(--accent);color:#082923;border-color:var(--accent);font-weight:750}.danger{color:var(--danger)}button:disabled{opacity:.55;cursor:not-allowed}
 form{padding:20px;display:grid;gap:15px}label{font-size:13px;font-weight:650;display:block;margin-bottom:6px}input:not([type=checkbox]),select{width:100%;border:1px solid var(--line);background:#101a24;color:var(--text);padding:10px 11px;border-radius:8px;font:inherit;min-width:0}input::placeholder{color:#7b91a3}.formrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}.checks{display:flex;gap:16px;flex-wrap:wrap}.checks label{margin:0;display:flex;align-items:center;gap:7px;font-weight:500}input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}.help{font-size:12px;color:var(--muted);display:block;margin-top:5px}.form-actions{display:flex;gap:8px}.form-actions .primary{flex:1;padding:11px}.notice{margin:0 0 17px;border-radius:10px;padding:12px 15px;background:#203a32;color:var(--green);overflow-wrap:anywhere}.notice.error{background:#40252b;color:var(--danger)}.notice[hidden]{display:none}.empty{text-align:center;padding:45px 20px;color:var(--muted)}.empty-symbol{display:block;font-size:28px;color:var(--accent);margin-bottom:8px}footer{color:var(--muted);font-size:12px;text-align:center;margin-top:27px}a{color:var(--accent)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.formpanel{grid-row:1}.top{align-items:flex-start}}@media(max-width:550px){header>div,main{padding-left:15px;padding-right:15px}.summary{gap:7px}.metric{padding:12px 10px}.metric strong{font-size:24px}.metric p{font-size:11px}.camera{grid-template-columns:1fr}.camera-right{text-align:left}.buttons{justify-content:flex-start}.server{font-size:11px}.brand{font-size:16px}h1{font-size:28px}}
-textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 monospace;overflow-wrap:anywhere}textarea:focus{outline:2px solid var(--accent)}.network{padding:16px 20px;display:grid;grid-template-columns:1fr auto;gap:8px 20px;align-items:end;margin-bottom:20px}.network p{grid-column:1/-1}.network button{padding:11px 14px}code.details{display:block;color:var(--accent);user-select:all}@media(max-width:700px){.network{grid-template-columns:1fr}.network .buttons{justify-content:start}}</style>
+textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 monospace;overflow-wrap:anywhere}textarea:focus{outline:2px solid var(--accent)}.network{padding:16px 20px;display:grid;grid-template-columns:1fr auto;gap:8px 20px;align-items:end;margin-bottom:20px}.network p{grid-column:1/-1}.network button{padding:11px 14px}code.details{display:block;color:var(--accent);user-select:all}@media(max-width:700px){.network{grid-template-columns:1fr}.network .buttons{justify-content:start}}
+#wall{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;padding:12px}
+.tile{border:3px solid #405065;border-radius:10px;background:#090e13;overflow:hidden}
+.tile img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+.tile div{padding:9px;font-weight:bold}
+.tile[data-live="1"]{border-color:#ff5267}.tile[data-live="1"] div{background:#a91e37}
+.tile[data-live="2"]{border-color:#45da95}.tile[data-live="2"] div{background:#096540}
+#wall:fullscreen{background:#090e13;overflow:auto;align-content:center}
+#meters{padding:12px 18px;font:14px/1.7 monospace;color:#72d7c6;white-space:pre-wrap}
+</style>
 </head>
 <body>
 <header><div><div class="brand"><div class="mark" aria-hidden="true">↗</div> PTZ Studio</div><div class="server" id="server"><span class="dot"></span><span id="server-status">Ansluter…</span></div></div></header>
 <main>
 <div class="top"><div><h1>Kameror</h1><p>VISCA IP till Axis · RTSP till NDI® High Bandwidth</p></div></div>
 <div class="summary"><div class="metric"><p>Alla kameror</p><strong id="total">–</strong></div><div class="metric"><p>Skickar NDI</p><strong id="live" style="color:var(--green)">–</strong></div><div class="metric"><p>Ansluter igen</p><strong id="retry" style="color:var(--warn)">–</strong></div></div>
+<section class="panel" style="margin-bottom:18px"><div class="panel-heading"><h2>Systemövervakning</h2><span id="vmstate">vMix · Av</span></div>
+<div id="meters">Läser servern…</div>
+<details id="multi"><summary style="cursor:pointer;padding:15px 18px">Multiview · Axis JPEG och vMix-tally</summary>
+<div class="buttons" style="padding:0 12px"><button id="full">Helskärm</button></div><div id="wall"></div>
+<form id="vmform"><label for="vmhost">vMix-datorns IPv4-adress · TCP 8099</label><input id="vmhost" placeholder="Tomt stänger av tally"><span class="help">Ange sedan vMix-ingång under Ändra på varje kamera. Rött visar Program och grönt Preview.</span><button>Spara vMix</button></form></details></section>
 <section class="panel network">
 <div><label for="bind">Serveradress för IRIZ</label><select id="bind"></select></div>
 <div class="buttons"><button id="scan">Uppdatera adresser</button><button class="primary" id="apply">Använd adress</button></div>
@@ -47,6 +61,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
 <div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
 <span class="help">Axis via HTTP port 80. Använder samma IPv4-adress och konto som RTSP. PTZ kan köras med NDI avstängt.</span></div>
+<div><label for="vmix">vMix-ingång · 0 för av</label><input type="number" min="0" max="1000" id="vmix" value="0"></div>
 <div><label for="focus_step">Manuell fokus via IRIZ</label><select id="focus_step"><option value="0">Kontinuerlig · som i 3.4</option><option value="10">Steg 10</option><option value="40">Steg 40</option><option value="100">Steg 100</option><option value="-10">Steg 10 · omvänd riktning</option><option value="-40">Steg 40 · omvänd riktning</option><option value="-100">Steg 100 · omvänd riktning</option></select><span class="help">Prova steg 40 om korta vridningar ger för liten rörelse.</span></div>
 <div><label for="relay">RTSP-proxy till IRIZ</label><select id="relay"><option value="off">Av</option><option value="copy">Vidarebefordra utan omkodning</option><option value="720p">H.264 Baseline · 720p25 · 2 Mbit/s</option><option value="safe">IRIZ Safe · 640×360 · 25 fps · 1 Mbit/s</option><option value="low">IRIZ Low · 640×360 · 15 fps · 512 kbit/s</option><option value="legacy">Legacy · 640×480 · 25 fps · 1 Mbit/s</option></select><span class="help">Startar vid visning. Välj en IRIZ-kanal ovan. Ingen ljudkanal.</span></div>
 <div class="checks"><label><input id="audio" type="checkbox" checked> Överför ljud</label><label><input id="enabled" type="checkbox" checked> Skicka NDI</label></div>
@@ -54,7 +69,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.5</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.6</footer>
 </main>
 <script>
 "use strict";
@@ -127,7 +142,7 @@ async function edit(c){
   const data=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"read-url",id:c.id})});
   if(current!==selection)return;
   editing=c.id;
-  for(const k of ["id","ptz","focus_step","relay","name","transport","resolution","fps"])$(k).value=c[k];
+  for(const k of ["id","ptz","vmix","focus_step","relay","name","transport","resolution","fps"])$(k).value=c[k];
   $("id").disabled=true;$("url").value=data.url;
   $("audio").checked=c.audio_enabled;$("enabled").checked=c.enabled;
   $("form-title").textContent="Ändra kamera";$("submit").textContent="Spara";$("cancel").hidden=false;
@@ -135,7 +150,7 @@ async function edit(c){
  }catch(e){if(current===selection)feedback(e.message,true)}
 }
 $("cancel").onclick=reset;$("refresh").onclick=refresh;
-$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={focus_step:Number($("focus_step").value),relay:$("relay").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
+$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={vmix:Number($("vmix").value),focus_step:Number($("focus_step").value),relay:$("relay").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
 async function network(save=false){
  $("apply").disabled=$("scan").disabled=true;
  try{
@@ -169,7 +184,45 @@ $("accessForm").onsubmit=async e=>{
   delete $("accessForm").dataset.loaded;$("proxyPass").value="";await network();feedback("RTSP-åtkomsten sparades.");await refresh()
  }catch(err){feedback(err.message,true);$("saveAccess").disabled=false}
 };
-network();refresh();setInterval(()=>{if(!busy)refresh()},2000);
+let firstVm=true;
+const tiles=new Map();
+$("full").onclick=()=>$("wall").requestFullscreen();
+$("vmform").onsubmit=async e=>{
+ e.preventDefault();
+ try{await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"vmix",host:$("vmhost").value.trim()})});feedback("vMix sparat")}
+ catch(err){feedback(err.message,true)}
+};
+function wall(states){
+ const show=$("multi").open&&!document.hidden;
+ for(const [id,t] of tiles)if(!show||!cams.some(c=>c.id===id)){t.remove();tiles.delete(id)}
+ if(!show)return;
+ $("wall").querySelector(".empty")?.remove();
+ if(!cams.length)$("wall").append(el("p","empty","Lägg till en kamera för att se multivyn."));
+ for(const c of cams){
+  if(!tiles.has(c.id)){
+   const tile=el("article","tile"),img=el("img");img.alt="Väntar på bild";
+   img.onload=()=>{img.busy=false};img.onerror=()=>{img.busy=false;img.alt="Bild saknas · kontrollera Axis-kontot"};
+   tile.append(img,el("div"));tiles.set(c.id,tile);$("wall").append(tile)
+  }
+  const tile=tiles.get(c.id),img=tile.firstChild,v=states[c.vmix-1]||"-";
+  tile.dataset.live=v;
+  tile.lastChild.textContent=c.name+" · "+(c.vmix?"IN "+c.vmix+" · "+({"1":"PROGRAM","2":"PREVIEW","0":"VILA"}[v]||"Okänd"):"Tally av");
+  if(!c.ptz){img.alt="Bild kräver en Axis-kanal";if(img.hasAttribute("src"))img.removeAttribute("src")}
+  else if(!img.busy){img.busy=true;img.src="/preview/"+c.id+"?t="+Date.now()}
+ }
+}
+async function telemetry(){
+ try{
+  const m=await request("/api/production",{signal:AbortSignal.timeout(3500)});
+  if(firstVm){$("vmhost").value=m.host;firstVm=false}
+  $("vmstate").textContent="vMix · "+m.message;
+  $("meters").textContent="CPU "+(m.cpu??"–")+" %   RAM "+m.ram+" %   "+Object.entries(m.net).map(([k,v])=>k+" ↓ "+v[0]+" ↑ "+v[1]+" Mbit/s").join("   ");
+  wall(m.states)
+ }catch(e){$("vmstate").textContent="Status saknas";wall("")}
+ setTimeout(telemetry,$("multi").open&&!document.hidden?500:2000)
+}
+$("multi").ontoggle=()=>wall("");document.addEventListener("visibilitychange",()=>wall(""));
+telemetry();network();refresh();setInterval(()=>{if(!busy)refresh()},2000);
 </script>
 </body>
 </html>
