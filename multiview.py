@@ -67,6 +67,8 @@ class Grid:
         self.bottom=self.h-m*self.th
         self.rows={k:rows[k] for k in self.slots+self.fixed if k in rows}
         self.frames={}
+        self.received={}
+        self.delivered=0
         self.owners={}
         unique={}
         for key,row in self.rows.items():
@@ -235,6 +237,7 @@ class Grid:
                         dt=now-self.frames[key][0]
                         self.gaps[key]=round(dt*1000)
                     self.frames[key]=(now,Image.frombytes('RGB',(w,h),data))
+                    self.received[key]=self.received.get(key,0)+1
                     count+=1
                     if now-start>=2:
                         self.rates[key]=round(count/(now-start),1)
@@ -385,6 +388,7 @@ class Grid:
                         buf=io.BytesIO()
                         image.save(buf,'JPEG',quality=72)
                         self.jpeg=(seq,buf.getvalue())
+                        self.delivered+=1
                     else:
                         p.stdin.write(data)
                         p.stdin.flush()

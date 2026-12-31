@@ -83,7 +83,7 @@ else
   echo 'Installerar utan NDI. För NDI, kör samma skript med sökvägen till officiellt Linux SDK enligt START.md.'
 fi
 install -m755 bridge.py mediamtx "$STAGE/"
-install -m644 dashboard.html relay.py LICENSE-MediaMTX control.py tally.py production.py multiview.py iriz.py "$STAGE/"
+install -m644 dashboard.html relay.py LICENSE-MediaMTX control.py tally.py production.py ptz_outputs.py capacity.py multiview.py iriz.py "$STAGE/"
 python3 "$STAGE/bridge.py" --help >/dev/null
 if [[ -f "$STAGE/libbridge.so" ]]; then python3 "$STAGE/bridge.py" doctor; fi
 echo '4/4  Installerar PTZ Studio'
