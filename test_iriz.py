@@ -70,4 +70,30 @@ class Tests(unittest.TestCase):
         for k,name in [(3,'CrGain'),(4,'CbGain'),(10,'ExposureTime'),(11,'Iris'),(12,'Gain')]:
             bridge.execute(bytes([129,1,4,64+k,0,0,0,9,255]))
             self.assertIn('<tt:'+name+'>',calls[-1])
+    def test_v5915(self):
+        cam=Axis('http://localhost','u','p',None)
+        cam.limits=dict(MinIris='1',MaxIris='9999',MinBrightness='1',MaxBrightness='9999')
+        calls=[]
+        def ptz(**kw):
+            calls.append(kw)
+            return dict(iris='6605',brightness='4999')
+        cam.ptz=ptz
+        b=Bridge(cam,2)
+        b.execute(bytes.fromhex('8101040b02ff'))
+        self.assertEqual(calls[-2:],[{'autoiris':'off'},{'iris':7193}])
+        b.execute(bytes.fromhex('8101040d03ff'))
+        self.assertEqual(calls[-1],{'brightness':4676})
+        self.assertEqual(b.execute(bytes.fromhex('8109044dff')),bytes.fromhex('0000000f'))
+    def test_fault(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        cam=Axis('http://localhost','u','p',None)
+        def fake(path,body):
+            if b'GetVideoSources' in body:
+                return '<Envelope><GetVideoSourcesResponse><VideoSources token="src1"/></GetVideoSourcesResponse></Envelope>'
+            self.assertIn(b'>src1<',body)
+            raise HTTPError(path,500,'fault',{},BytesIO(b'<Envelope><Fault><Code><Value>ter:InvalidArgVal</Value></Code><Reason><Text>Bad source</Text></Reason></Fault></Envelope>'))
+        cam.call=fake
+        with self.assertRaisesRegex(ValueError,'500 GetOptions ter:InvalidArgVal .*Bad source'):
+            cam.opts()
 if __name__=='__main__': unittest.main()
