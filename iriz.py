@@ -2,6 +2,8 @@
 """IRIZ PTC-TN -> Axis V5915. Python 3.9+, standardbibliotek."""
 import argparse, getpass, os, signal, socket, struct, time
 import urllib.request as web
+from urllib.error import HTTPError
+from xml.sax.saxutils import escape
 from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
 
@@ -48,17 +50,59 @@ class Axis:
         require(not s.lower().startswith(('error','<','invalid')),s[:150])
         return dict(line.split('=',1) for line in s.splitlines() if '=' in line)
 
-    def soap(self,op,content=''):
-        xml=f"""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
-        xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:i="http://www.onvif.org/ver20/imaging/wsdl">
-        <s:Body><i:{op}><i:VideoSourceToken>{self.source}</i:VideoSourceToken>
-        {content}</i:{op}></s:Body></s:Envelope>"""
-        root=ET.fromstring(self.call('/onvif/services',xml.encode()))
+    def request_xml(self,xml,op):
+        status=''
+        try:
+            data=self.call('/onvif/services',xml.encode())
+        except HTTPError as exc:
+            status=f'HTTP {exc.code} '
+            with exc:
+                data=exc.read(65536)
+        try:
+            root=ET.fromstring(data)
+        except ET.ParseError:
+            raise ValueError(status+op+' saknar giltigt XML-svar') from None
         for el in root.iter():
             el.tag=el.tag.split('}')[-1]
         answer=root.find('.//'+op+'Response')
-        require(answer is not None,root.findtext('.//Reason/Text','Ogiltigt SOAP-svar'))
+        fault=root.find('.//Fault')
+        if fault is not None:
+            detail=' | '.join((e.text or '').strip() for e in fault.iter()
+                            if e.tag in ('Value','Text','faultstring','faultcode'))
+            raise ValueError(status+op+' '+detail[:400])
+        require(not status and answer is not None,status+op+' oväntat svar')
         return answer
+
+    def detect_source(self):
+        if self.source is not None:
+            return
+        xml="""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+        <s:Body><GetVideoSources xmlns="http://www.onvif.org/ver10/media/wsdl"/></s:Body></s:Envelope>"""
+        try:
+            sources=self.request_xml(xml,'GetVideoSources').findall('VideoSources')
+            tokens=[v.attrib['token'] for v in sources]
+            require(tokens,'Inga videokällor')
+            self.source=tokens[0]
+            print('ONVIF videokällor',tokens,'vald',self.source)
+        except Exception as exc:
+            print('GetVideoSources:',exc,'provar källa 0')
+            self.source='0'
+
+    def soap(self,op,content=''):
+        self.detect_source()
+        xml=f"""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+        xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:i="http://www.onvif.org/ver20/imaging/wsdl">
+        <s:Body><i:{op}><i:VideoSourceToken>{escape(str(self.source))}</i:VideoSourceToken>
+        {content}</i:{op}></s:Body></s:Envelope>"""
+        return self.request_xml(xml,op)
+
+    def image_params(self):
+        data=self.call('/axis-cgi/param.cgi?action=list&group=ImageSource.I0.Sensor')
+        for line in data.splitlines():
+            key,sep,val=line.partition('=')
+            if sep and key.lower().startswith(('root.imagesource.i0.sensor.', 'imagesource.i0.sensor.')) and any(
+                word in key.lower() for word in ('gain','whitebalance','shutter','exposure','iris','balance','sharpness')):
+                print(key, '=', val[:80])
 
     def opts(self):
         if self.options is None:
@@ -112,7 +156,7 @@ class Axis:
         lo=float(self.limits['Min'+name])
         hi=float(self.limits['Max'+name])
         require(hi>lo)
-        low,high={'Zoom':(0,0x4000),'Focus':(0x1000,0xc000),'Iris':(0,17)}[name]
+        low,high={'Zoom':(0,0x4000),'Focus':(0x1000,0xc000),'Iris':(0,17),'Brightness':(0,31)}[name]
         key=name.lower()
         if value is None:
             v=float(self.ptz(query='position')[key])
@@ -171,6 +215,8 @@ class Bridge:
             if op-64 in fields:
                 if op==0x4b and 'MinIris' in c.limits:
                     return c.lens('Iris')
+                if op==0x4d and 'MinBrightness' in c.limits:
+                    return c.lens('Brightness')
                 return c.image(op-64)
             raise ValueError('Okänd fråga')
         require(typ==1)
@@ -234,13 +280,19 @@ class Bridge:
         elif op in fields or op-64 in fields:
             k=op%64
             action=number(p) if op>=64 else {0:'reset',2:'+',3:'-'}[p[0]]
-            if k==11 and 'MinIris' in c.limits:
+            name={11:'Iris',13:'Brightness'}.get(k)
+            if name and 'Min'+name in c.limits and 'Max'+name in c.limits:
+                steps=fields[k][1]
                 if action in ('+','-'):
+                    lo,hi=int(c.limits['Min'+name]),int(c.limits['Max'+name])
+                    current=int(c.ptz(query='position')[name.lower()])
+                    value=clamp(current+round((hi-lo)/steps)*(1 if action=='+' else -1),lo,hi)
+                if name=='Iris':
                     c.ptz(autoiris='off')
-                    c.ptz(riris=round((float(c.limits['MaxIris'])-float(c.limits['MinIris']))/17)*(1 if action=='+' else -1))
+                if action in ('+','-'):
+                    c.ptz(**{name.lower():value})
                 else:
-                    c.ptz(autoiris='off')
-                    c.lens('Iris',9 if action=='reset' else action)
+                    c.lens(name,steps/2 if action=='reset' else action)
             else:
                 c.image(k,action)
         else:
@@ -310,7 +362,7 @@ def main():
     parser.add_argument('--controller',default='192.168.2.119')
     parser.add_argument('--port',type=int,default=52381)
     parser.add_argument('--camera',default='http://192.168.2.111')
-    parser.add_argument('--source',type=int,default=0)
+    parser.add_argument('--source')
     parser.add_argument('--user',default='ptz')
     parser.add_argument('--timeout',type=float,default=2.0)
     parser.add_argument('--listen',action='store_true',help='Visa bara UDP-paket')
@@ -329,6 +381,11 @@ def main():
     except Exception as e:
         print('Gränser saknas:',e)
     if a.probe:
+        try:
+            print('VAPIX bildparametrar')
+            cam.image_params()
+        except Exception as exc:
+            print('Sensorparametrar:',exc)
         for fn in (cam.opts,cam.settings):
             try:
                 root=fn()
