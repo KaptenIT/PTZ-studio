@@ -1,36 +1,22 @@
-# PTZ Studio 1.0 – RTSP till NDI®
+# PTZ Studio 3.9.1 för Linux
 
-Ett litet Linuxprogram för att konvertera IP-kameror till **NDI High Bandwidth** (inte NDI HX). Samma program för Debian och Manjaro, med webbgränssnitt och terminal. En isolerad arbetsprocess per kamera; FFmpeg avkodar RTSP och det officiella NDI SDK:t sänder bild och ljud.
+Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
-## 1. Installera
+    bash install.sh
 
-Förväntad plattform: Debian 12/13 eller aktuell Manjaro, x86-64 eller aarch64, Python 3.9+, FFmpeg 5+ och NDI Linux SDK 6.x. Installera först beroendena:
+Skriptet installerar saknade paket med sudo via apt eller pacman på Debian, Ubuntu, Manjaro och Arch. Det kontrollerar Python 3.10+, pip, FFmpeg, FFprobe, DejaVu, Pillow samt OBS- och ATEM-stöd. Internet behövs för hämtning. Pythonpaketen installeras vid behov i ~/.local/share/ptz-studio-mix. Medföljande MediaMTX är för x86-64.
 
-**Debian**
-```bash
-sudo apt update
-sudo apt install python3 ffmpeg g++ unzip
-```
+Befintliga kameror, tallyval och tjänstefiler bevaras. En aktiv användartjänst startas om med ett kort avbrott. Vid nyinstallation startas tjänsten om en systemd-användarsession finns. Autostart vid inloggning är valfri. Aktivera den med `systemctl --user enable ptz-studio`. En tidigare stoppad tjänst förblir stoppad. Utan systemd startar du manuellt med `~/.local/bin/ptz-studio serve`. Starta om manuella processer efter uppdatering.
 
-**Manjaro**
-```bash
-sudo pacman -S --needed python ffmpeg gcc unzip
-```
+Öppna http://127.0.0.1:8080 eller din tidigare adress.
 
-Hämta **NDI SDK för Linux** på <https://ndi.video/for-developers/ndi-sdk/download/>. Packa upp den officiella distributionen och följ dess installations-/licensinstruktioner tills du har en SDK-katalog med `include/Processing.NDI.Lib.h` och `lib/` med en NDI-biblioteksfil för din arkitektur. SDK-licensen måste accepteras separat; SDK:t ingår inte i detta ZIP-arkiv. Standard-SDK:t skickar High Bandwidth, och har enligt NDI stöd för videoprogram samt privata/icke-kommersiella integrationer. Kontrollera de aktuella licensvillkoren för ditt användningsfall.
+## NDI
 
-Packa upp PTZ Studio. Kör i katalogen som vanligt användarkonto, inte root:
+En befintlig NDI-brygga återanvänds och testas. Behåll din tidigare SDK-katalog. Vid första installationen med NDI behöver du hämta [officiellt NDI Linux SDK](https://ndi.video/for-developers/ndi-sdk/download/), godkänna licensen och packa upp SDK:t. Skriptet hittar bland annat `~/NDI SDK for Linux` eller mappen `NDI-SDK` bredvid install.sh. För andra platser anger du sökvägen direkt vid installationen.
 
-```bash
-cd ptz-studio
-./install.sh "/sökväg/till/NDI SDK for Linux"
-export PATH="$HOME/.local/bin:$PATH"
-ptz-studio doctor
-```
+    bash install.sh "/sökväg/till/NDI SDK for Linux"
 
-Byt SDK-sökvägen mot din faktiska katalog. Skriptet bygger en liten C++-brygga mot ditt SDK och installerar programmet i `~/.local/share/ptz-studio` (eller `$XDG_DATA_HOME/ptz-studio`). Det kopierar **inte** NDI SDK-filerna till systemet. Låt SDK-katalogen ligga kvar på samma sökväg.
-
-`doctor` kontrollerar att FFmpeg och NDI-biblioteket går att ladda och att SDK:t kan skapa en NDI-sändare. Det är inte ett nätverkstest. Stoppa tjänsten innan ominstallation.
+Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tidigare brygga finns fungerar installationen utan NDI. Avmarkera då NDI för kameror och multiview. Du kan köra samma skript med SDK senare.
 
 ## 2. Webbgränssnitt
 

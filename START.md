@@ -1,15 +1,27 @@
-# PTZ Studio 3.7 • Linux
-Se MULTIVIEW.md för installation av den nya videomultivyn och dess utgångar.
+# PTZ Studio 3.9.1 för Linux
 
-En webbpanel för IRIZ och RTSP till NDI High Bandwidth. Installationen har egna sökvägar. Originalprogrammen finns kvar. Kör som samma vanliga användare som tidigare.
+Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
-## Från den uppackade katalogen PTZ-Studio
+    bash install.sh
+
+Skriptet installerar saknade paket med sudo via apt eller pacman på Debian, Ubuntu, Manjaro och Arch. Det kontrollerar Python 3.10+, pip, FFmpeg, FFprobe, DejaVu, Pillow samt OBS- och ATEM-stöd. Internet behövs för hämtning. Pythonpaketen installeras vid behov i ~/.local/share/ptz-studio-mix. Medföljande MediaMTX är för x86-64.
+
+Befintliga kameror, tallyval och tjänstefiler bevaras. En aktiv användartjänst startas om med ett kort avbrott. Vid nyinstallation startas tjänsten om en systemd-användarsession finns. Autostart vid inloggning är valfri. Aktivera den med `systemctl --user enable ptz-studio`. En tidigare stoppad tjänst förblir stoppad. Utan systemd startar du manuellt med `~/.local/bin/ptz-studio serve`. Starta om manuella processer efter uppdatering.
+
+Öppna http://127.0.0.1:8080 eller din tidigare adress.
+
+## NDI
+
+En befintlig NDI-brygga återanvänds och testas. Behåll din tidigare SDK-katalog. Vid första installationen med NDI behöver du hämta [officiellt NDI Linux SDK](https://ndi.video/for-developers/ndi-sdk/download/), godkänna licensen och packa upp SDK:t. Skriptet hittar bland annat `~/NDI SDK for Linux` eller mappen `NDI-SDK` bredvid install.sh. För andra platser anger du sökvägen direkt vid installationen.
+
+    bash install.sh "/sökväg/till/NDI SDK for Linux"
+
+Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tidigare brygga finns fungerar installationen utan NDI. Avmarkera då NDI för kameror och multiview. Du kan köra samma skript med SDK senare.
+
+## Migrering från separata program
 
 1. Stoppa gamla iriz.py, studio.py och RTSP-servern med Ctrl+C eller stoppa motsvarande användartjänster. Undvik dubbla NDI-namn och portkonflikter. Om de gamla tjänsterna har autostart, inaktivera den före nästa omstart.
 2. Valfritt före första starten, kör `python3 importera.py`. Läser ~/.config/iriz-axis/cameras.json och ~/.config/rtsp-ndi/cameras.json. Matchar på IPv4 och samma konto, behåller NDI-läget och tar med aktiva IRIZ-kanaler. IRIZ-kameror utan videopost får NDI av. Kontrollera eventuella varningar. En gammal 1.1-brygga utan sparad konfiguration läggs in manuellt.
-3. För NDI krävs FFmpeg, g++, Python 3.10+ och officiellt NDI Linux SDK. Kör `bash install.sh "/sökväg/till/NDI SDK"` med den riktiga SDK-katalogen. Behåll SDK-katalogen efter installationen. Installationen testar biblioteket och skapar en användartjänst.
-4. Kör `~/.local/bin/ptz-studio serve` på laptopen eller `~/.local/bin/ptz-studio serve --bind 192.168.9.194` på Companion-datorn. För enbart PTZ utan SDK kan du i stället köra `python3 bridge.py serve` direkt i källkatalogen och avmarkera Skicka NDI. Bara installerad version har det byggda NDI-biblioteket.
-5. Öppna http://127.0.0.1:8080 på samma dator. Från annan dator kan du använda ssh -L 8080:127.0.0.1:8080 user@192.168.9.194 om SSH är aktivt.
 
 ## Kamera 1
 

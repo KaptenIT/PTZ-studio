@@ -1,11 +1,7 @@
-# PTZ Studio 3.9 • fysisk tally
+# PTZ Studio 3.9.1 • fysisk tally
 
-Från en installerad version 3.x, kör i den uppackade katalogen PTZ-Studio som samma användare som tidigare.
+Kör `bash install.sh` enligt START.md.
 
-    bash update.sh
-    systemctl --user restart ptz-studio
-
-Vid manuell körning startar du i stället om processen. Installera valfritt OBS- och ATEM-stöd med bash mixers.sh före omstart. Det kräver pip och internet. Biblioteken installeras separat under ~/.local/share/ptz-studio-mix. Manuell styrning och vMix kräver inga nya beroenden.
 
 ## Kontrollera först en kamera utanför sändning
 

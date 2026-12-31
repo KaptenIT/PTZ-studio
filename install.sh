@@ -1,62 +1,98 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-if [[ $# != 1 || "$1" == "--help" ]]; then
-  echo "Användning: ./install.sh /sökväg/till/NDI-SDK"
-  echo "Debian: sudo apt install python3 ffmpeg g++"
-  echo "Manjaro: sudo pacman -S --needed python ffmpeg gcc"
-  echo "SDK: https://ndi.video/for-developers/ndi-sdk/download/"
-  exit 1
+fail() { echo "$*" >&2; exit 1; }
+if [[ ${1:-} == --help ]]; then
+  echo 'bash install.sh [katalog med uppackat NDI SDK]'
+  echo 'Installerar beroenden och startar om aktiv användartjänst.'
+  exit 0
 fi
-if [[ $EUID -eq 0 ]]; then
-  echo "Kör installationsskriptet som ditt vanliga användarkonto, inte root." >&2
-  exit 1
-fi
-for cmd in python3 ffmpeg ffprobe g++ find readlink; do
-  command -v "$cmd" >/dev/null || { echo "Saknar $cmd; installera beroendena ovan." >&2; exit 1; }
-done
-SDK="$(realpath "$1")"
-HEADER="$(find "$SDK" -type f -name Processing.NDI.Lib.h -print -quit)"
-[[ -n "$HEADER" ]] || { echo "Hittar inte Processing.NDI.Lib.h i SDK." >&2; exit 1; }
-ARCH="$(uname -m)"
-case "$ARCH" in
-  x86_64) PATTERN='*x86_64*';;
-  aarch64) PATTERN='*aarch64*';;
-  *) echo "Ej stödd arkitektur: $ARCH" >&2; exit 1;;
-esac
-# Official Linux SDK has architecture-specific lib subdirectories.
-LIB="$(find "$SDK" \( -type f -o -type l \) -name 'libndi.so' -path "$PATTERN" -print -quit)"
-if [[ -z "$LIB" ]]; then
-  LIB="$(find "$SDK" \( -type f -o -type l \) -name 'libndi.so*' -path "$PATTERN" -print -quit)"
-fi
-if [[ -z "$LIB" ]]; then
-  echo "Hittar inte libndi.so för $ARCH. Ange hela Linux SDK-katalogen." >&2
-  exit 1
-fi
-LIBDIR="$(dirname "$LIB")"
+(( EUID != 0 )) || fail 'Kör som vanlig användare. Skriptet använder sudo vid behov.'
+(( $# <= 1 )) || fail 'Ange högst en SDK-katalog.'
 APP="${XDG_DATA_HOME:-$HOME/.local/share}/ptz-studio"
 BIN="$HOME/.local/bin"
-STAGE="$(mktemp -d)"
+UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ptz-studio.service"
+SDK="${1:-}"
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64) PATTERN='*x86_64*';;
+  aarch64) PATTERN='*aarch64*'; echo 'Medföljande MediaMTX kräver x86-64. RTSP-proxy kräver separat ARM-version.';;
+  *) fail "Ej stödd arkitektur $ARCH";;
+esac
+if [[ -z "$SDK" && ! -f "$APP/libbridge.so" ]]; then
+  for dir in "${NDI_SDK_DIR:-}" "$PWD/NDI SDK for Linux" "$PWD/NDI-SDK" "$HOME/NDI SDK for Linux" "$HOME/Downloads/NDI SDK for Linux" "/opt/NDI SDK for Linux"; do
+    if [[ -n "$dir" && -f "$dir/include/Processing.NDI.Lib.h" ]]; then SDK=$dir; break; fi
+  done
+fi
+if [[ -n "$SDK" ]]; then
+  [[ -d "$SDK" ]] || fail "SDK-katalogen saknas. $SDK"
+  SDK=$(realpath "$SDK")
+  HEADER=$(find "$SDK" -type f -name Processing.NDI.Lib.h -print -quit)
+  LIB=$(find "$SDK" \( -type f -o -type l \) -name 'libndi.so*' -path "$PATTERN" -print -quit)
+  [[ -f "$HEADER" && -f "$LIB" ]] || fail "Kontrollera NDI SDK för $ARCH i $SDK"
+fi
+
+echo '1/4  Kontrollerar Linuxpaket'
+packages=()
+if command -v apt-get >/dev/null; then
+  manager=apt
+  py=python3 pip=python3-pip compiler=g++ fonts=fonts-dejavu-core
+elif command -v pacman >/dev/null; then
+  manager=pacman
+  py=python pip=python-pip compiler=gcc fonts=ttf-dejavu
+else
+  manager=other
+  py=python3 pip=pip compiler=g++ fonts=DejaVu
+fi
+command -v python3 >/dev/null || packages+=("$py")
+python3 -m pip --version >/dev/null 2>&1 || packages+=("$pip")
+if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then packages+=(ffmpeg); fi
+if [[ -n "$SDK" ]] && ! command -v g++ >/dev/null; then packages+=("$compiler"); fi
+if [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf && ! -f /usr/share/fonts/TTF/DejaVuSans.ttf ]]; then packages+=("$fonts"); fi
+if (( ${#packages[@]} )); then
+  echo "Saknade paket – ${packages[*]}"
+  command -v sudo >/dev/null || fail 'Installera paketen ovan och kör igen.'
+  case "$manager" in
+    apt) sudo apt-get update; sudo apt-get install -y "${packages[@]}";;
+    pacman) sudo pacman -S --needed --noconfirm "${packages[@]}";;
+    *) fail 'Installera paketen ovan och kör igen.';;
+  esac
+fi
+python3 -c 'import sys; sys.exit(sys.version_info < (3,10))' || fail 'Python 3.10 eller senare krävs.'
+echo '2/4  Kontrollerar OBS, ATEM och multiview'
+check_mixers() {
+  python3 -c 'import tally, obsws_python, PyATEMMax, websocket
+from importlib.metadata import version
+assert [version(n) for n in ("obsws-python","PyATEMMax","websocket-client")]==["1.8.1","1.0b9","1.9.2"]'
+}
+if ! check_mixers 2>/dev/null; then bash mixers.sh; check_mixers; fi
+bash video.sh
+echo '3/4  Testar programfiler och NDI'
+mkdir -p "$APP" "$BIN" "$(dirname "$UNIT")"
+STAGE=$(mktemp -d "$APP/.stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
-g++ -std=c++17 -O2 -Wall -Wextra -fPIC -shared \
-  -I"$(dirname "$HEADER")" ndi_bridge.cpp "$LIB" \
-  -Wl,-rpath,"$LIBDIR" -o "$STAGE/libbridge.so"
-install -m 755 bridge.py "$STAGE/bridge.py"
-install -m 644 dashboard.html "$STAGE/dashboard.html"
-install -m 755 mediamtx "$STAGE/"
-install -m 644 relay.py LICENSE-MediaMTX "$STAGE/"
-install -m 644 control.py tally.py production.py multiview.py iriz.py "$STAGE/"
-python3 "$STAGE/bridge.py" doctor
-mkdir -p "$APP" "$BIN"
-install -m 755 "$STAGE/bridge.py" "$APP/bridge.py"
-install -m 644 "$STAGE/dashboard.html" "$APP/dashboard.html"
-install -m 755 "$STAGE/mediamtx" "$APP/"
-install -m 644 "$STAGE/relay.py" "$STAGE/LICENSE-MediaMTX" "$APP/"
-install -m 644 "$STAGE/control.py" "$STAGE/tally.py" "$STAGE/production.py" "$STAGE/multiview.py" "$STAGE/iriz.py" "$APP/"
-install -m 755 "$STAGE/libbridge.so" "$APP/libbridge.so"
+if [[ -n "$SDK" ]]; then
+  g++ -std=c++17 -O2 -Wall -Wextra -fPIC -shared \
+    -I"$(dirname "$HEADER")" ndi_bridge.cpp "$LIB" \
+    -Wl,-rpath,"$(dirname "$LIB")" -o "$STAGE/libbridge.so"
+  echo "Behåll SDK-katalogen $SDK"
+elif [[ -f "$APP/libbridge.so" ]]; then
+  echo 'Återanvänder befintlig NDI-brygga.'
+  cp -p "$APP/libbridge.so" "$STAGE/"
+else
+  echo 'Installerar utan NDI. För NDI, kör samma skript med sökvägen till officiellt Linux SDK enligt START.md.'
+fi
+install -m755 bridge.py mediamtx "$STAGE/"
+install -m644 dashboard.html relay.py LICENSE-MediaMTX control.py tally.py production.py multiview.py iriz.py "$STAGE/"
+python3 "$STAGE/bridge.py" --help >/dev/null
+if [[ -f "$STAGE/libbridge.so" ]]; then python3 "$STAGE/bridge.py" doctor; fi
+echo '4/4  Installerar PTZ Studio'
+for file in "$STAGE"/*; do [[ -f "$file" ]] && mv -f "$file" "$APP/"; done
 ln -sfn "$APP/bridge.py" "$BIN/ptz-studio"
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-cat > "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ptz-studio.service" <<'UNIT'
+fresh=no
+if [[ ! -e "$UNIT" && ! -L "$UNIT" ]]; then
+  fresh=yes
+  cat > "$UNIT" <<'UNIT'
 [Unit]
 Description=RTSP camera bridge to NDI
 After=network.target
@@ -74,8 +110,17 @@ UMask=0077
 [Install]
 WantedBy=default.target
 UNIT
-echo "Installerat: $BIN/ptz-studio"
-echo "Starta: $BIN/ptz-studio serve"
-echo "Webb: http://127.0.0.1:8080"
-echo "Systemd (valfritt): systemctl --user daemon-reload && systemctl --user enable --now ptz-studio"
-echo "Behåll SDK-katalogen: $LIBDIR"
+fi
+if systemctl --user show-environment >/dev/null 2>&1; then
+  systemctl --user daemon-reload
+  if systemctl --user is-active --quiet ptz-studio; then
+    systemctl --user restart ptz-studio
+  elif [[ "$fresh" == yes ]]; then
+    systemctl --user start ptz-studio
+  else
+    echo 'Tidigare stoppad tjänst förblir stoppad. Starta med systemctl --user start ptz-studio'
+  fi
+else
+  echo "Ingen systemd-användarsession. Starta manuellt med $BIN/ptz-studio serve"
+fi
+echo 'PTZ Studio installerat. Standardadress http://127.0.0.1:8080'

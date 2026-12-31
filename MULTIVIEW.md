@@ -1,12 +1,6 @@
-# PTZ Studio 3.9 • Multiview 25 fps
+# PTZ Studio 3.9.1 • Multiview 25 fps
 
-Packa upp och öppna PTZ-Studio. Kör som samma användare som tidigare.
-
-    bash video.sh
-    bash update.sh
-    systemctl --user restart ptz-studio
-
-Vid manuell drift startar du i stället om processen. Omstart ger ett kort avbrott. video.sh kontrollerar Pillow och installerar vid behov med pip i en separat katalog under hemkatalogen. På Manjaro kan du alternativt installera python-pillow med pacman. Befintligt NDI-bibliotek, kameror och systemd-inställningar sparas. Nyinstallation beskrivs i START.md.
+Kör `bash install.sh` enligt START.md.
 
 ## Första testet
 
