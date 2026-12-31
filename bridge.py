@@ -2,6 +2,7 @@
 """RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
 import argparse
 import control
+import relay
 import base64
 import ctypes
 import fcntl
@@ -61,7 +62,10 @@ def validated(data):
     slot = data.get("ptz", 0)
     if type(slot) is not int or not 0 <= slot <= 10:
         raise ValueError("IRIZ-kanal måste vara 0–10.")
-    return dict(ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+    mode = data.get("relay", "off")
+    if mode not in ("off","copy","720p") or (mode!="off" and not slot):
+        raise ValueError("Välj en IRIZ-kanal för RTSP-proxyn.")
+    return dict(relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
 
 
@@ -393,19 +397,48 @@ class Stream:
 
 
 class Manager:
-    def __init__(self, path, bind="192.168.2.78", controller="192.168.2.119"):
+    def __init__(self, path, bind=None, controller="192.168.2.119"):
+        self.netfile = path.with_suffix(".network.json")
+        self.choice = json.loads(self.netfile.read_text())["bind"] if self.netfile.exists() else (bind or "auto")
+        bind = relay.local_ip(controller) if self.choice == "auto" else control.address(self.choice)
         self.bind, self.controller = bind, controller
         self.listeners = {}
         self.path = path
         self.lock = threading.RLock()
         self.cameras = load_config(path)
         control.check(self.cameras)
+        self.proxy = relay.Relay(controller)
+        self.proxy.sync(self.cameras)
         self.streams = {}
         for key, config in self.cameras.items():
             if config["ptz"]:
                 self.listeners[key] = control.Listener(config, bind, controller)
             if config["enabled"]:
                 self.streams[key] = Stream(config)
+
+    def network(self):
+        with self.lock:
+            return dict(addresses=control.interfaces(), choice=self.choice, active=self.bind,
+                        auto=relay.local_ip(self.controller), controller=self.controller)
+
+    def set_network(self, choice):
+        with self.lock:
+            if choice != "auto" and choice not in control.interfaces():
+                raise ValueError("Adressen finns inte på servern. Uppdatera listan.")
+            bind = relay.local_ip(self.controller) if choice=="auto" else choice
+            if bind == "0.0.0.0":
+                raise ValueError("Ingen väg till IRIZ. Välj en lokal adress.")
+            save_config(self.netfile, {"bind":choice})
+            self.choice = choice
+            if bind == self.bind:
+                return
+            for listener in self.listeners.values():
+                listener.w.stop.set()
+            for listener in self.listeners.values():
+                listener.stop()
+            self.bind = bind
+            self.listeners = {key: control.Listener(cfg, bind, self.controller)
+                              for key,cfg in self.cameras.items() if cfg["ptz"]}
 
     def list(self):
         with self.lock:
@@ -417,6 +450,9 @@ class Manager:
                 safe["source_host"] = urlsplit(cfg["url"]).hostname
                 safe.update(self.streams[key].status() if key in self.streams else
                             {"state": "stopped", "message": "Stoppad", "retries": 0})
+                if cfg["relay"] != "off":
+                    host = self.bind if self.bind != "0.0.0.0" else relay.local_ip(self.controller)
+                    safe.update(proxy_url=f"rtsp://{host}:8554/cam{cfg['ptz']}", proxy_state=self.proxy.state)
                 listener = self.listeners.get(key)
                 safe.update(bind=self.bind, controller=self.controller)
                 if listener:
@@ -459,7 +495,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k != "ptz"} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -474,6 +510,7 @@ class Manager:
                     self.streams[key] = Stream(previous)
                 raise
             self.cameras = new
+            self.proxy.sync(new)
             if ptz_change:
                 listener = self.listeners.pop(key, None)
                 if listener:
@@ -487,6 +524,7 @@ class Manager:
         with self.lock:
             for listener in self.listeners.values():
                 listener.w.stop.set()
+            self.proxy.close()
             for stream in self.streams.values():
                 stream.stop_event.set()
             for listener in self.listeners.values():
@@ -538,6 +576,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/network":
+            self.reply(200, self.server.manager.network())
         elif self.path == "/api/cameras":
             self.reply(200, self.server.manager.list())
         else:
@@ -558,6 +598,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") == "network":
+                self.server.manager.set_network(req["bind"])
+                return self.reply(200, {"ok": True})
             if req.get("action") == "read-url":
                 manager = self.server.manager
                 with manager.lock:
@@ -680,7 +723,7 @@ def main():
     web = sub.add_parser("serve", help="Webbserver och kameraövervakning")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8080)
-    web.add_argument("--bind", type=control.address, default="192.168.2.78")
+    web.add_argument("--bind", type=control.address, default=None)
     web.add_argument("--controller", type=control.address, default="192.168.2.119")
     web.add_argument("--config", default=str(CONFIG))
     web.add_argument("--password-file")

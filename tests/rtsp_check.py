@@ -1,0 +1,25 @@
+import sys, pathlib, tempfile, subprocess as sp, json, time
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+import relay
+with tempfile.TemporaryDirectory() as d:
+    f=pathlib.Path(d)/'src.yml'
+    f.write_text(json.dumps(dict(rtspAddress='127.0.0.1:18554',rtspTransports=['tcp'],rtmp=False,hls=False,webrtc=False,srt=False,paths={'test':{}})))
+    server=sp.Popen([relay.ROOT/'mediamtx',f],stdout=sp.DEVNULL)
+    time.sleep(.5)
+    src='rtsp://127.0.0.1:18554/test'
+    cam=sp.Popen('ffmpeg -v error -re -f lavfi -i testsrc2=size=640x360:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -f rtsp -rtsp_transport tcp'.split()+[src])
+    r=relay.Relay('192.168.2.119')
+    try:
+        for mode,width in [('copy',640),('720p',1280)]:
+            r.sync({'a':dict(url=src,transport='tcp',relay=mode,ptz=1)})
+            time.sleep(1.3)
+            print(r.state,flush=True)
+            data=sp.check_output('ffprobe -v error -analyzeduration 500000 -rtsp_transport tcp -show_entries stream=codec_name,width,height,profile,r_frame_rate -of json rtsp://127.0.0.1:8554/cam1'.split(),timeout=23)
+            print(data,flush=True)
+            assert json.loads(data)['streams'][0]['width']==width
+    finally:
+        r.close()
+        cam.terminate()
+        cam.wait(3)
+        server.terminate()
+        server.wait(3)
