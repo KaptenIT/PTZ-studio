@@ -876,8 +876,11 @@ class Handler(BaseHTTPRequestHandler):
                     cfg=manager.cameras[req["id"]]
                     if cfg["protocol"]!="axis" or not cfg["ptz"] or req.get("ip")!=control.credentials(cfg)[0]:
                         raise ValueError("Kontrollera Axis-kanalen")
-                try: result=control.camera_command(cfg,req)
+                    gate=manager.listeners[req["id"]].w
+                try: result=control.camera_command(cfg,req,gate)
                 except Exception:
+                    if req.get("cmd") in ("capture","set-capture"):
+                        return self.reply(502,{"error":"Formatet kunde inte bekräftas. Vänta och läs om kameran före nästa byte. Kontrollera behörighet och eventuellt omstartsbehov."})
                     message="WDR saknas eller kunde inte bekräftas" if req.get("cmd") in ("wdr","ON","OFF") else "Kontrollera kamerans gränser, preset och behörigheter"
                     return self.reply(502,{"error":message})
                 return self.reply(200,result)

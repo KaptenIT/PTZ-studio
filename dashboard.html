@@ -130,6 +130,16 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <label>ATEM · IPv4<input id="atemh"></label><span class="help">Lämna IP tom för att koppla från. vMix ställs in i formuläret för vMix.</span><button id="mixsave" disabled>Spara anslutningar</button></form></details>
 <dialog id="controls" style="background:#141f2b;color:white;max-width:min(500px,96vw);border:1px solid #425262;border-radius:16px">
 <form method="dialog"><h2 id="controlname"></h2>
+<details id="captureBox"><summary>SDI · frekvens och bildformat</summary>
+<p class="help">Gäller hela kameran. Bilden kan brytas och kameran kan behöva startas om. Kontrollera alltid SDI-formatet på mottagaren.</p>
+<button type="button" id="readCap">Läs kamerans format</button>
+<p id="capStatus" role="status"></p>
+<fieldset id="capFields" disabled>
+<label>1 · Kamerafrekvens<select id="capHz"></select></label>
+<div class="buttons"><button type="button" id="setHz">Byt frekvens</button><button type="button" id="armHz">Tillåt IRIZ i 30 s</button></div>
+<label>2 · Bildformat<select id="capMode"></select></label>
+<button type="button" id="setMode">Byt bildformat</button>
+</fieldset></details>
 <button type="button" data-cmd="sensor">Läs sensorvärden</button><output style="white-space:pre-line;display:block;max-height:34vh;overflow:auto" id="controlmsg" aria-live="polite"></output>
 <div class="buttons"><button type="button" data-cmd="position">Läs position</button><button type="button" data-cmd="home">Hem</button></div>
 <span class="help">Pan och tilt i grader. Zoom anges i kamerans egna steg. Lämna tomt för oförändrat.</span>
@@ -199,7 +209,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.5</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.6</footer>
 </main>
 <script>
 "use strict";
@@ -226,7 +236,48 @@ async function sendTally(data){
  return request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify(data)})
 }
 let chosen,controlled;
+let capState=null,capSeq=0;
+function resetCapture(){
+ capSeq++;capState=null;$("capFields").disabled=true;$("readCap").disabled=false;
+ $("capStatus").textContent="";$("captureBox").open=false;
+ $("capHz").replaceChildren();$("capMode").replaceChildren();
+}
+async function captureAction(field){
+ const c=controlled,cmd=field?"set-capture":"capture";
+ if(field&&!capState)return;
+ const data={action:"camera-control",id:c.id,ip:c.control_host||c.source_host,cmd};
+ if(field){
+  const target=$(field==="mode"?"capMode":"capHz").value;
+  if(!target)return;
+  const arm=field==="arm";
+  if(!confirm(c.name+" · "+(arm?"Tillåt motsvarande IRIZ-knapp för "+target+" en gång inom 30 sekunder?":"Byt till "+target+"?")+" Bilden kan brytas på SDI och i nätverket."))return;
+  Object.assign(data,{field,target,expected:[capState.frequency,capState.mode],confirm:true});
+ }
+ const seq=++capSeq;
+ $("capFields").disabled=true;$("readCap").disabled=true;$("capStatus").textContent="Läser kameran…";
+ try{
+  const x=await sendTally(data);
+  if(seq!==capSeq)return;
+  if(x.armed){
+   $("capStatus").textContent="Tryck Flicker "+data.target+" inom 30 s. Läs sedan om formatet.";return
+  }
+  capState=x.capture;
+  for(const [key,id] of [["frequency","capHz"],["mode","capMode"]]){
+   const sel=$(id);sel.replaceChildren();
+   for(const [value,title] of Object.entries(capState[key+"Options"]))sel.add(new Option(title,value));
+   sel.value=capState[key];
+  }
+  $("capStatus").textContent="Kameran rapporterar "+capState.frequency+" · "+capState.mode+". Verifiera särskilt 59,94 eller 60 fps på SDI.";
+  $("capFields").disabled=false;
+ }catch(e){if(seq===capSeq)$("capStatus").textContent=e.message}
+ finally{if(seq===capSeq)$("readCap").disabled=false}
+}
+$("readCap").onclick=()=>captureAction();
+$("setHz").onclick=()=>captureAction("frequency");
+$("setMode").onclick=()=>captureAction("mode");
+$("armHz").onclick=()=>captureAction("arm");
 function openControls(c){
+ resetCapture();
  controlled=c;$("controlname").textContent=c.name+" · Position och bild";
  for(const k of ["pan","tilt","zoom"])$("c"+k).value="";
  $("controlmsg").textContent="";$("controls").showModal()
@@ -338,7 +389,7 @@ function render(){
    const replies=Object.entries(c.visca_feedback||{});
    if(!replies.length)left.append(el("div","message","Väntar på fokus, vitbalans eller exponering från IRIZ"));
    for(const [key,val] of replies)left.append(el("div","message",key+" · "+val));
-   left.append(button("Positioner, WDR och sensor",()=>openControls(c)));
+   left.append(button("Positioner, WDR, sensor och SDI",()=>openControls(c)));
    left.append(button("Läs fokus",async()=>{
     try{
      const x=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"focus-status",id:c.id})});
