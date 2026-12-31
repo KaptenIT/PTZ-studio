@@ -26,8 +26,9 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div class="buttons"><button id="scan">Uppdatera adresser</button><button class="primary" id="apply">Använd adress</button></div>
 <p class="help" id="netinfo" role="status">Läser serverns nätverkskort…</p>
 </section>
-<details class="panel" style="margin-bottom:20px"><summary style="cursor:pointer;padding:16px 20px;font-weight:650">RTSP-åtkomst · <span id="accessStatus">Läser inställningar…</span></summary>
+<details class="panel" style="margin-bottom:20px"><summary style="cursor:pointer;padding:16px 20px;font-weight:650">RTSP-åtkomst och transport · <span id="accessStatus">Läser inställningar…</span></summary>
 <form id="accessForm">
+<div><label for="output">Transport från proxyn till alla mottagare</label><select id="output"><option value="auto">Automatiskt · TCP eller UDP</option><option value="tcp">Endast TCP</option><option value="udp">Endast UDP</option></select><span class="help">Klienten måste stödja valt läge. Börja med automatiskt.</span></div>
 <div class="checks"><label><input id="auth" type="checkbox"> Kräv inloggning för alla proxyströmmar</label></div>
 <div class="formrow" id="credentials"><div><label for="proxyUser">Proxyanvändare</label><input id="proxyUser" autocomplete="off"></div>
 <div><label for="proxyPass">Nytt lösenord</label><input type="password" id="proxyPass" autocomplete="new-password"></div></div>
@@ -42,17 +43,17 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div><label for="id">Kamera-ID</label><input id="id" name="id" required maxlength="48" pattern="[a-zA-Z0-9_\-]+" placeholder="axis-1" autocomplete="off"></div>
 <div><label for="name">NDI-namn</label><input id="name" name="name" required maxlength="180" placeholder="Kamera 1" autocomplete="off"></div>
 <div><label for="url">RTSP-adress</label><textarea id="url" name="url" rows="3" maxlength="4096" required placeholder="rtsp://192.168.2.111/axis-media/media.amp" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea><span class="help">Hela adressen visas, inklusive eventuellt användarnamn och lösenord.</span></div>
-<div class="formrow"><div><label for="transport">Transport</label><select id="transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div><div><label for="resolution">Upplösning</label><select id="resolution"><option value="auto">Automatisk</option><option value="1280x720">720p</option><option value="1920x1080">1080p</option><option value="3840x2160">2160p</option></select></div></div>
+<div class="formrow"><div><label for="transport">Transport från kameran</label><select id="transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div><div><label for="resolution">Upplösning</label><select id="resolution"><option value="auto">Automatisk</option><option value="1280x720">720p</option><option value="1920x1080">1080p</option><option value="3840x2160">2160p</option></select></div></div>
 <div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
 <div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
 <span class="help">Axis via HTTP port 80. Använder samma IPv4-adress och konto som RTSP. PTZ kan köras med NDI avstängt.</span></div>
-<div><label for="relay">RTSP-proxy till IRIZ</label><select id="relay"><option value="off">Av</option><option value="copy">Vidarebefordra utan omkodning</option><option value="720p">H.264 Baseline · 720p25 · 2 Mbit/s</option></select><span class="help">Startar vid visning. Välj en IRIZ-kanal ovan. Ingen ljudkanal.</span></div>
+<div><label for="relay">RTSP-proxy till IRIZ</label><select id="relay"><option value="off">Av</option><option value="copy">Vidarebefordra utan omkodning</option><option value="720p">H.264 Baseline · 720p25 · 2 Mbit/s</option><option value="safe">IRIZ Safe · 640×360 · 25 fps · 1 Mbit/s</option><option value="low">IRIZ Low · 640×360 · 15 fps · 512 kbit/s</option><option value="legacy">Legacy · 640×480 · 25 fps · 1 Mbit/s</option></select><span class="help">Startar vid visning. Välj en IRIZ-kanal ovan. Ingen ljudkanal.</span></div>
 <div class="checks"><label><input id="audio" type="checkbox" checked> Överför ljud</label><label><input id="enabled" type="checkbox" checked> Skicka NDI</label></div>
 <div class="form-actions"><button type="submit" class="primary" id="submit">Lägg till kamera</button><button type="button" id="cancel" hidden>Avbryt</button></div>
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.3</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.4</footer>
 </main>
 <script>
 "use strict";
@@ -78,7 +79,11 @@ function render(){
   }
   if(c.proxy_url){
    const count=c.readers==null?"Antal okänt":c.readers+(c.readers===1?" klient":" klienter");
-   left.append(el("div","details","RTSP · "+count+" · "+c.proxy_state+" · "+(c.relay==="copy"?"Original":"720p25")),el("code","details",c.proxy_url));
+   left.append(el("div","details","RTSP · "+count+" · "+c.proxy_state+" · "+({copy:"Original","720p":"720p25",safe:"IRIZ Safe",low:"IRIZ Low",legacy:"Legacy"})[c.relay]),el("code","details",c.proxy_url));
+   for(const x of (c.sessions.length?c.sessions:(c.last_session?[c.last_session]:[]))){
+    const start=new Date(x.created).toLocaleTimeString("sv-SE");
+    left.append(el("div","details",(c.sessions.length?"Aktiv":"Senast observerad "+x.seen)+" · "+x.peer+" · "+x.transport.toUpperCase()+" · Start "+start+" · "+(x.sent/1024).toFixed(1)+" KiB skickat"));
+   }
    left.append(button("Kopiera RTSP-adress",async()=>{
     try{await navigator.clipboard.writeText(c.proxy_url);feedback("RTSP-adressen kopierades.")}
     catch{window.prompt("Kopiera RTSP-adressen",c.proxy_url)}
@@ -130,7 +135,7 @@ async function network(save=false){
   if(save)await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"network",bind:$("bind").value})});
   const n=await request("/api/network"),list=$("bind");
   if($("saveAccess").disabled && !$("accessForm").dataset.loaded){
-   const a=n.access;
+   const a=n.access;$("output").value=a.output;
    $("auth").checked=a.auth;$("proxyUser").value=a.user;
    $("proxyPass").value="";$("proxyPass").placeholder=n.has_password?"Tomt behåller lösenordet":"Ange lösenord";
    $("ips").value=a.ips.join("\n");
@@ -152,7 +157,7 @@ $("auth").onchange=()=>{$("credentials").hidden=!$("auth").checked;$("credential
 $("accessForm").onsubmit=async e=>{
  e.preventDefault();$("saveAccess").disabled=true;
  try{
-  const data={action:"access",auth:$("auth").checked,user:$("proxyUser").value.trim(),password:$("auth").checked?$("proxyPass").value:"",ips:$("ips").value.trim().split(/[\s,;]+/).filter(Boolean)};
+  const data={action:"access",output:$("output").value,auth:$("auth").checked,user:$("proxyUser").value.trim(),password:$("auth").checked?$("proxyPass").value:"",ips:$("ips").value.trim().split(/[\s,;]+/).filter(Boolean)};
   await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify(data)});
   delete $("accessForm").dataset.loaded;$("proxyPass").value="";await network();feedback("RTSP-åtkomsten sparades.");await refresh()
  }catch(err){feedback(err.message,true);$("saveAccess").disabled=false}
