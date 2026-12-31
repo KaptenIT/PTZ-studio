@@ -1,0 +1,72 @@
+"""Linux host telemetry, vMix TCP tally and Axis JPEG previews."""
+import socket, threading, time, re
+from pathlib import Path
+import control, iriz
+
+class Monitor:
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.prev=None
+        self.latest={}
+        self.host=''
+        self.states=''
+        self.message='Av'
+        self.stop=threading.Event()
+        self.thread=threading.Thread(target=self.loop,daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while not self.stop.is_set():
+            host=self.host
+            if not host:
+                self.stop.wait(.3)
+                continue
+            try:
+                with socket.create_connection((host,8099),timeout=2) as sock, sock.makefile('rb') as lines:
+                    while host==self.host and not self.stop.is_set():
+                        sock.sendall(b'TALLY\r\n')
+                        line=lines.readline(4096).strip()
+                        if not re.fullmatch(rb'TALLY OK [012]+',line):
+                            raise ValueError()
+                        if host==self.host:
+                            self.states=line[9:].decode()
+                            self.message='Ansluten'
+                        self.stop.wait(.25)
+            except (OSError,ValueError):
+                if host==self.host:
+                    self.states=''
+                    self.message='Ingen kontakt med vMix på TCP 8099'
+                    self.stop.wait(2)
+
+    def sample(self):
+        with self.lock:
+            now=time.monotonic()
+            if not self.prev or now-self.prev[0]>=1:
+                cpu=list(map(int,Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
+                mem={x.split(':')[0]:int(x.split()[1]) for x in Path('/proc/meminfo').read_text().splitlines()}
+                net={}
+                for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
+                    name,values=line.split(':')
+                    if name.strip()!='lo':
+                        net[name.strip()]=[int(values.split()[i]) for i in (0,8)]
+                total,idle=sum(cpu),sum(cpu[3:5])
+                stats=dict(ram=round(100*(1-mem['MemAvailable']/mem['MemTotal'])),cpu=None,net={})
+                if self.prev:
+                    t,a,b,n=self.prev
+                    if total>a:
+                        stats['cpu']=round(100*(1-(idle-b)/(total-a)))
+                    for name,v in net.items():
+                        if name in n:
+                            stats['net'][name]=[round(max(0,x-y)*8/(now-t)/1e6,2) for x,y in zip(v,n[name])]
+                self.prev=now,total,idle,net
+                self.latest=stats
+            return dict(**self.latest,host=self.host,states=self.states,message=self.message)
+
+def snapshot(cfg):
+    host,user,password=control.credentials(cfg)
+    cam=iriz.Axis('http://'+host,user,password,None)
+    with cam.http.open(cam.base+'/axis-cgi/jpg/image.cgi?resolution=640x360&compression=40',timeout=2) as res:
+        data=res.read(1000000)
+    if not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
+        raise ValueError('JPEG saknas')
+    return data

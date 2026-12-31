@@ -1,5 +1,12 @@
-# PTZ Studio 3.5 • RTSP till IRIZ
+# PTZ Studio 3.6 • RTSP till IRIZ
 
+## Multiview och vMix
+
+Öppna Multiview och fyll i vMix-datorns IPv4-adress. TCP 8099 ska kunna nås från servern. Töm fältet för att koppla från. Välj Ändra på varje kamera och ange vMix-ingångens nummer. Kontrollera numren om du ändrar ordningen i vMix. Rött är Program och grönt Preview. Okänd betyder att tally saknas. Prova först i en testproduktion. Ingen styrning skickas till vMix.
+
+Axis-bilder hämtas via HTTP Digest från kamerans JPEG-tjänst för kanaler med PTZ aktiverad. Högst cirka 2 bilder/s per kamera och öppet webbfönster. Stäng multivyn när den inte används. CPU och minne gäller Linux-servern, nätvärden anges per gränssnitt. Summera inte VLAN och dess fysiska nätkort.
+
+De röda lamporna på V5915 indikerar enligt manualen nätverksöverföring eller inspelning. Ingen automatisk skrivning görs till lamporna. Utanför sändning kan du köra python3 lamp_probe.py 192.168.2.111 från den uppackade katalogen. Verktyget läser före och efter en manuell ändring av tallyinställningen. Det skickar inget ändringskommando. Om det inte hittar någon parameter behövs information om vad kamerans webbgränssnitt skickar. Dela inga lösenord eller autentiseringshuvuden.
 ## Kontrollera fokus
 
 Läs fokus på kamerakortet visar en ögonblicksbild av fokus, autofokus och zoom. Jämför värdet före och efter en liten vridning i varje riktning vid samma zoom. Testa på ett kontrastrikt motiv. Reglaget för manuell fokus stänger av autofokus. Aktivera AF på IRIZ efter testet om du vill återgå till automatik.
@@ -19,7 +26,7 @@ Efter uppdatering, öppna RTSP-åtkomst under nätverksinställningarna. Standar
 Med inloggning på måste även tillåtna klienter ange det gemensamma proxykontot. Aktivera RTSP Auth i IRIZ och uppdatera uppgifterna där. Tomt lösenordsfält behåller det sparade lösenordet även efter avstängning. Uppgifterna lagras i klartext i cameras.rtsp.json med filrättighet 600. Använd ett separat lösenord på ett betrott nät. Ändrad åtkomst startar om proxyn och avbryter pågående proxyvisning.
 
 Kopiera RTSP-adress på kamerakortet ger länken utan inloggningsuppgifter. Antalet visar aktiva läsarsessioner, inte unika enheter. Panelen uppdateras ungefär varannan sekund. MediaMTX:s statistik-API använder en dynamisk lokal port med separat automatisk autentisering.
-## Från installerad 3.0–3.4 på Linux x86-64
+## Från installerad 3.0–3.5 på Linux x86-64
 
 Packa upp och öppna katalogen PTZ-Studio. Kör som samma användare som tidigare.
 
