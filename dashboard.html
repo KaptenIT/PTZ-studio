@@ -47,13 +47,14 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
 <div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
 <span class="help">Axis via HTTP port 80. Använder samma IPv4-adress och konto som RTSP. PTZ kan köras med NDI avstängt.</span></div>
+<div><label for="focus_step">Manuell fokus via IRIZ</label><select id="focus_step"><option value="0">Kontinuerlig · som i 3.4</option><option value="10">Steg 10</option><option value="40">Steg 40</option><option value="100">Steg 100</option><option value="-10">Steg 10 · omvänd riktning</option><option value="-40">Steg 40 · omvänd riktning</option><option value="-100">Steg 100 · omvänd riktning</option></select><span class="help">Prova steg 40 om korta vridningar ger för liten rörelse.</span></div>
 <div><label for="relay">RTSP-proxy till IRIZ</label><select id="relay"><option value="off">Av</option><option value="copy">Vidarebefordra utan omkodning</option><option value="720p">H.264 Baseline · 720p25 · 2 Mbit/s</option><option value="safe">IRIZ Safe · 640×360 · 25 fps · 1 Mbit/s</option><option value="low">IRIZ Low · 640×360 · 15 fps · 512 kbit/s</option><option value="legacy">Legacy · 640×480 · 25 fps · 1 Mbit/s</option></select><span class="help">Startar vid visning. Välj en IRIZ-kanal ovan. Ingen ljudkanal.</span></div>
 <div class="checks"><label><input id="audio" type="checkbox" checked> Överför ljud</label><label><input id="enabled" type="checkbox" checked> Skicka NDI</label></div>
 <div class="form-actions"><button type="submit" class="primary" id="submit">Lägg till kamera</button><button type="button" id="cancel" hidden>Avbryt</button></div>
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.4</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.5</footer>
 </main>
 <script>
 "use strict";
@@ -75,6 +76,12 @@ function render(){
   if(c.ptz){
    left.append(el("div","details","IRIZ "+c.ptz+" · "+c.bind+":"+(52380+c.ptz)+" · "+c.ptz_state));
    left.append(el("div","message","Kontroller "+c.controller+(c.ptz_last?" · Senast "+c.ptz_last:"")));
+   left.append(button("Läs fokus",async()=>{
+    try{
+     const x=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"focus-status",id:c.id})});
+     feedback(c.name+" · Fokus "+x.focus+" · Autofokus "+({on:"på",off:"av"}[x.autofocus]||"?")+" · Zoom "+x.zoom);
+    }catch(e){feedback(e.message,true)}
+   }));
    if(c.ptz_error)left.append(el("div","message","Senaste PTZ-fel · "+c.ptz_error))
   }
   if(c.proxy_url){
@@ -120,7 +127,7 @@ async function edit(c){
   const data=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"read-url",id:c.id})});
   if(current!==selection)return;
   editing=c.id;
-  for(const k of ["id","ptz","relay","name","transport","resolution","fps"])$(k).value=c[k];
+  for(const k of ["id","ptz","focus_step","relay","name","transport","resolution","fps"])$(k).value=c[k];
   $("id").disabled=true;$("url").value=data.url;
   $("audio").checked=c.audio_enabled;$("enabled").checked=c.enabled;
   $("form-title").textContent="Ändra kamera";$("submit").textContent="Spara";$("cancel").hidden=false;
@@ -128,7 +135,7 @@ async function edit(c){
  }catch(e){if(current===selection)feedback(e.message,true)}
 }
 $("cancel").onclick=reset;$("refresh").onclick=refresh;
-$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={relay:$("relay").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
+$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={focus_step:Number($("focus_step").value),relay:$("relay").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
 async function network(save=false){
  $("apply").disabled=$("scan").disabled=true;
  try{

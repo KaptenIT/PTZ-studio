@@ -65,7 +65,10 @@ def validated(data):
     mode = data.get("relay", "off")
     if mode not in ("off","copy",*relay.PROFILES) or (mode!="off" and not slot):
         raise ValueError("Välj en IRIZ-kanal för RTSP-proxyn.")
-    return dict(relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+    step=data.get("focus_step",0)
+    if type(step)!=int or step not in (0,10,40,100,-10,-40,-100):
+        raise ValueError("Ogiltigt fokussteg")
+    return dict(focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
 
 
@@ -513,7 +516,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k not in ("ptz","relay")} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay","focus_step")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -616,6 +619,18 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") == "focus-status":
+                manager=self.server.manager
+                with manager.lock:
+                    cfg=manager.cameras[req["id"]]
+                    if not cfg["ptz"]:
+                        raise ValueError("PTZ är avstängt")
+                    ip,user,password=control.credentials(cfg)
+                try:
+                    pos=control.iriz.Axis("http://"+ip,user,password,None).ptz(query="position")
+                except Exception:
+                    return self.reply(502, {"error":"Kunde inte läsa fokus från Axis."})
+                return self.reply(200, {key:pos.get(key,"?") for key in ("focus","autofocus","zoom")})
             if req.get("action") == "access":
                 self.server.manager.set_access(req)
                 return self.reply(200, {"ok": True})

@@ -31,10 +31,11 @@ def check(cameras):
         hosts.add(ip)
 
 def signature(cfg):
-    return (cfg['ptz'], credentials(cfg)) if cfg and cfg['ptz'] else None
+    return (cfg['ptz'], credentials(cfg), cfg['focus_step']) if cfg and cfg['ptz'] else None
 
 class Listener:
     def __init__(self, cfg, bind, controller):
+        self.step=cfg["focus_step"]
         self.ip, self.user, self.password = credentials(cfg)
         self.w = SimpleNamespace(bind=bind, controller=controller, port=52380+cfg['ptz'],
                                  stop=threading.Event(), last='', status='Startar', error='')
@@ -56,6 +57,7 @@ class Listener:
                     camera.limits = {}
                 bridge = iriz.Bridge(camera, 2)
                 w.error = ''
+                bridge.focus_step=self.step
                 iriz.serve(w, bridge)
             except Exception as exc:
                 w.status = 'Nytt försök om 15 s'
