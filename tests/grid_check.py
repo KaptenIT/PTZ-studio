@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory() as d:
             print(m.grid.status,m.grid.rates,flush=True)
             out=sp.check_output('ffprobe -v error -rtsp_transport tcp -analyzeduration 1000000 -show_entries stream=codec_name,width,height,r_frame_rate -of json rtsp://127.0.0.1:8554/multiview'.split(),timeout=12)
             print(out,m.grid.status,m.grid.rates,flush=True)
+            print(m.grid.errors);assert 'two' in m.grid.errors and 'one' not in m.grid.errors
             assert m.grid.jpeg and 'one' in m.grid.frames and 'two' not in m.grid.frames
             assert b'25/1' in out
         finally:

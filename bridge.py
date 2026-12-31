@@ -643,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
                 g=m.grid
                 addr=m.bind if m.bind!="0.0.0.0" else relay.local_ip(m.controller)
                 self.reply(200,dict(cfg=m.gridcfg,ready=multiview.Image is not None,status=g.status.copy(),
-                                    rates=g.rates.copy(),url=f"rtsp://{addr}:8554/multiview"))
+                                    errors=g.errors.copy(),rates=g.rates.copy(),url=f"rtsp://{addr}:8554/multiview"))
         elif self.path.startswith("/multiview.mjpg"):
             g=self.server.manager.grid
             if not g.active or not g.c['web']: return self.reply(404,{})

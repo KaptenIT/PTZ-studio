@@ -54,6 +54,7 @@ class Grid:
         self.rows={k:rows[k] for k in self.slots if k in rows}
         self.frames={}
         self.rates={}
+        self.errors={}
         self.status={}
         self.stop=threading.Event()
         self.processes=set()
@@ -77,7 +78,8 @@ class Grid:
     def spawn(self,cmd,**kwargs):
         with self.lock:
             if self.stop.is_set(): raise InterruptedError()
-            p=sp.Popen(cmd,stderr=sp.DEVNULL,**kwargs)
+            kwargs.setdefault("stderr",sp.DEVNULL)
+            p=sp.Popen(cmd,**kwargs)
             self.processes.add(p)
             return p
 
@@ -93,30 +95,55 @@ class Grid:
             for p in self.processes: p.kill()
         for t in self.threads: t.join(1)
 
+    def read_errors(self,key,pipe):
+        # Translate known FFmpeg messages instead of displaying private URLs.
+        with pipe:
+            for line in pipe:
+                line=line.lower()
+                for token,message in (
+                    (b'401', 'RTSP-inloggning nekad (401)'),
+                    (b'403', 'Åtkomst nekad (403)'),
+                    (b'404', 'RTSP-sökvägen saknas (404)'),
+                    (b'453', 'Kameran saknar kapacitet för fler strömmar (453)'),
+                    (b'461', 'Kameran stöder inte vald transport (461)'),
+                    (b'connection refused', 'Anslutningen nekades'),
+                    (b'timed out', 'Kameran svarade inte i tid'),
+                    (b'unrecognized option', 'FFmpeg stöder inte ett kommandoval'),
+                    (b'no route', 'Ingen nätverksväg till kameran'),
+                    (b'filter', 'FFmpeg kunde inte skala bilden'),
+                    (b'decod', 'Avkodningsfel i FFmpeg')):
+                    if token in line:
+                        self.errors[key]=message
+                        break
+
     def input(self,key):
         row=self.rows[key]
         w,h=self.tw,self.th
         cmd=['ffmpeg','-nostdin','-v','error','-rtsp_transport',row['transport'],'-timeout','5000000',
              '-threads','2','-i',row['url'],'-map','0:v:0','-an','-vf',
              f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2',
-             '-vsync','0','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1']
+             '-fps_mode','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1']
         while not self.stop.is_set():
             p=None
             try:
-                p=self.spawn(cmd,stdout=sp.PIPE)
+                p=self.spawn(cmd,stdout=sp.PIPE,stderr=sp.PIPE)
+                threading.Thread(target=self.read_errors,args=(key,p.stderr),daemon=True).start()
                 start=time.monotonic()
                 count=0
                 while not self.stop.is_set():
                     data=p.stdout.read(w*h*3)
                     if len(data)!=w*h*3: break
                     now=time.monotonic()
+                    self.errors.pop(key,None)
                     self.frames[key]=(now,Image.frombytes('RGB',(w,h),data))
                     count+=1
                     if now-start>=2:
                         self.rates[key]=round(count/(now-start),1)
                         count,start=0,now
-            except OSError: pass
+            except FileNotFoundError: self.errors[key]='FFmpeg saknas'
+            except OSError: self.errors[key]='Kan inte starta FFmpeg'
             finally:
+                self.errors.setdefault(key,'Ingen videobild, försöker igen')
                 self.finish(p)
                 self.frames.pop(key,None)
                 self.rates[key]=0
