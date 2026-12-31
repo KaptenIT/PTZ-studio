@@ -127,7 +127,7 @@ class NDI:
         try:
             self.lib = ctypes.CDLL(str(LIB))
         except OSError:
-            raise RuntimeError("NDI-biblioteket saknas eller kan inte laddas. Kör install.sh/doctor.")
+            raise RuntimeError("NDI-biblioteket saknas eller kan inte laddas. Kör bash install-ndi.sh --help.")
         p = ctypes.c_void_p
         i = ctypes.c_int
         for name, args, rest in (
@@ -500,6 +500,21 @@ class Stream:
         self.set(state="stopped", message="Stoppad", actual_fps=None)
 
 
+def ndi_available():
+    if not LIB.is_file():
+        return False
+    try:
+        # Keep SDK errors, including native crashes, outside the web server.
+        result = sp.run([sys.executable, str(ROOT / "bridge.py"), "doctor"],
+                        stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=15)
+        return result.returncode == 0
+    except (OSError, sp.TimeoutExpired):
+        return False
+
+
+NDI_OFF = "NDI är avstängt. Kör bash install-ndi.sh --help för installation."
+
+
 class Manager:
     def __init__(self, path, bind=None, controller="192.168.2.119"):
         self.netfile = path.with_suffix(".network.json")
@@ -511,6 +526,10 @@ class Manager:
         self.capacity=capacity.Test(path.with_suffix(".capacity.json"),save_config)
         self.lock = threading.RLock()
         self.cameras = load_config(path)
+        self.ndi_ready = ndi_available()
+        if not self.ndi_ready:
+            for camera in self.cameras.values():
+                camera["enabled"] = False
         control.check(self.cameras)
         self.vmfile=path.with_suffix(".vmix.json")
         self.monitor=production.Monitor()
@@ -525,6 +544,8 @@ class Manager:
             self.proxy.policy=relay.access(json.loads(self.accessfile.read_text()),{})
         self.gridfile=path.with_suffix(".grid.json")
         self.gridcfg={**multiview.DEFAULT,**(json.loads(self.gridfile.read_text()) if self.gridfile.exists() else {})}
+        if not self.ndi_ready:
+            self.gridcfg["ndi"] = False
         self.grid=None
         self.streams = {}
         self.monitor.streams=self.streams
@@ -556,6 +577,8 @@ class Manager:
 
     def set_grid(self,data):
         with self.lock:
+            if not self.ndi_ready and isinstance(data, dict) and data.get("ndi"):
+                raise ValueError(NDI_OFF)
             cfg=multiview.validate(data,self.cameras)
             if cfg!=self.gridcfg:
                 save_config(self.gridfile,cfg)
@@ -601,6 +624,7 @@ class Manager:
             result = []
             for key, cfg in self.cameras.items():
                 safe = {k: v for k, v in cfg.items() if k not in ("url","control_secret")}
+                safe["ndi_ready"] = self.ndi_ready
                 safe["audio_enabled"] = safe.pop("audio")
                 safe["id"] = key
                 if cfg.get('gpu','cpu')!='cpu':
@@ -655,6 +679,10 @@ class Manager:
                 new[key] = {**new[key], "enabled": action == "start"}
             else:
                 raise ValueError("Okänd åtgärd.")
+            if not self.ndi_ready and key in new and new[key]["enabled"]:
+                if action == "start":
+                    raise ValueError(NDI_OFF)
+                new[key]["enabled"] = False
             if len({c["name"].casefold() for c in new.values()}) != len(new):
                 raise ValueError("NDI-namnet används redan.")
             if self.gridcfg['ndi'] and any(c['name'].casefold()==multiview.NAME.casefold() for c in new.values()):
@@ -757,13 +785,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorize():
             return
         if self.path in ("/","/classic"):
-            self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+            page = (ROOT / "dashboard.html").read_bytes()
+            if self.server.manager.ndi_ready:
+                page = page.replace(b"const ndiReady=false;", b"const ndiReady=true;")
+            self.reply(200, page, "text/html; charset=utf-8")
         elif self.path == "/api/grid":
             m=self.server.manager
             with m.lock:
                 g=m.grid
                 addr=m.bind if m.bind!="0.0.0.0" else relay.local_ip(m.controller)
-                self.reply(200,dict(cfg=m.gridcfg,ready=multiview.Image is not None,status=g.status.copy(),
+                self.reply(200,dict(cfg=m.gridcfg,ndi_ready=m.ndi_ready,ready=multiview.Image is not None,status=g.status.copy(),
                                     errors=g.errors.copy(),rates=g.rates.copy(),routes=g.routes.copy(),skipped=g.skipped.copy(),gaps=g.gaps.copy(),overruns=g.overruns,url=f"rtsp://{addr}:8554/multiview"))
         elif self.path.startswith("/multiview.mjpg"):
             g=self.server.manager.grid
