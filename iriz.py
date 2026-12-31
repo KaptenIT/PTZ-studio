@@ -134,9 +134,102 @@ class Axis:
         print('ONVIF',group,inner,flush=True)
         self.soap('SetImagingSettings',f'<i:ImagingSettings><tt:{group}>{inner}</tt:{group}></i:ImagingSettings><i:ForcePersistence>false</i:ForcePersistence>')
 
+    def white(self,k,action=None):
+        """Use the VAPIX sensor only for an explicit unsupported-source fault."""
+        if not getattr(self,'no_imaging',False):
+            try:
+                if k in (3,4):
+                    return self.image(k,action)
+                if action is None:
+                    return {'AUTO':0,'MANUAL':5}[self.settings().findtext('WhiteBalance/Mode')]
+                if action=='lock':
+                    return self.lock_white()
+                if action=='measure':
+                    modes={e.text for e in self.opts().findall('WhiteBalance/Mode')}
+                    require({'AUTO','MANUAL'}<=modes, 'One Push kräver AUTO och MANUAL')
+                return self.write('WhiteBalance','MANUAL' if action==5 else 'AUTO')
+            except ValueError as exc:
+                if 'NoImagingForSource' not in str(exc):
+                    raise
+                self.no_imaging=True
+        return self.sensor_white(k,action)
+
+    def sensor_white(self,k,action):
+        group='ImageSource.I0.Sensor'
+        url='/axis-cgi/param.cgi?'
+        text=self.call(url+'action=list&group='+group)
+        values={}
+        for line in text.splitlines():
+            key,sep,val=line.partition('=')
+            prefix=group+'.'
+            key=key.removeprefix('root.')
+            if sep and key.startswith(prefix):
+                values[key[len(prefix):].lower()]=(key,val.strip())
+        require('whitebalance' in values,'VAPIX saknar WhiteBalance för kontot. Kontrollera Sensor och behörighet.')
+        mode_key,mode=values['whitebalance']
+        if not k and action is None:
+            return {'auto':0,'manual':5,'hold':3}[mode.lower()]
+        if not hasattr(self,'sensor_defs'):
+            try:
+                root=ET.fromstring(self.call(url+'action=listdefinitions&listformat=xmlschema&group='+group))
+            except (ET.ParseError,HTTPError):
+                root=ET.Element('empty')
+            for el in root.iter():
+                el.tag=el.tag.split('}')[-1]
+            self.sensor_defs={n.get('name','').split('.')[-1].lower():n for n in root.iter('parameter')}
+        wb=self.sensor_defs.get('whitebalance',ET.Element('empty'))
+        modes={e.get('value','').lower():e.get('value') for e in wb.iter('entry')}
+        v59={'whitebalancemanualr','whitebalancemanualb'}<=values.keys()
+        if not modes and v59:
+            modes={'manual':'manual','auto':'auto'}
+        target='manual' if k or action==5 else 'hold' if action=='lock' else 'auto'
+        if action=='measure':
+            require('hold' in modes,'VAPIX saknar hold för One Push')
+        require(target in modes,'VAPIX saknar vitbalansläget '+target)
+        updates={mode_key:modes[target]}
+        if k:
+            key='whitebalancemanualr' if k==3 else 'whitebalancemanualb'
+            require(key in values,'VAPIX saknar '+('R-Gain' if k==3 else 'B-Gain'))
+            name,raw=values[key]
+            definition=self.sensor_defs.get(key,ET.Element('empty'))
+            rng=definition.find('.//int')
+            if rng is not None and 'min' in rng.attrib and 'max' in rng.attrib:
+                lo,hi=int(rng.get('min')),int(rng.get('max'))
+            else:
+                require(v59 and 0<=int(raw)<=255,'VAPIX saknar gainintervall')
+                lo,hi=0,255
+            require(hi>lo)
+            cur=int(raw)
+            if action is None:
+                return digits(round(255*clamp((cur-lo)/(hi-lo),0,1)))
+            if action in ('+','-'):
+                value=cur+(1 if action=='+' else -1)*max(1,round((hi-lo)/255))
+            elif action=='reset':
+                require('defaultValue' in definition.attrib,'VAPIX saknar standardvärde')
+                value=int(definition.attrib['defaultValue'])
+            else:
+                value=round(lo+(hi-lo)*action/255)
+            updates[name]=clamp(value,lo,hi)
+        result=self.call(url+'action=update&'+urlencode(updates)).strip()
+        require(result=='OK','VAPIX nekade vitbalans. Kontrollera operatörsbehörigheten.')
+
+    def lock_white(self):
+        wb=self.settings().find('WhiteBalance')
+        require(wb is not None, 'Vitbalans saknas')
+        red,blue=wb.findtext('CrGain'),wb.findtext('CbGain')
+        require(red is not None and blue is not None,
+                'One Push kan inte låsa färgerna. Kameran saknar gainvärden i AUTO.')
+        values=f'<tt:CrGain>{float(red):g}</tt:CrGain><tt:CbGain>{float(blue):g}</tt:CbGain>'
+        self.soap('SetImagingSettings','<i:ImagingSettings><tt:WhiteBalance>'
+                  '<tt:Mode>MANUAL</tt:Mode>'+values+'</tt:WhiteBalance>'
+                  '</i:ImagingSettings><i:ForcePersistence>false</i:ForcePersistence>')
+
     def image(self,k,action=None):
         path,steps=fields[k]
         node=self.opts().find(path)
+        # ONVIF WhiteBalanceOptions20 uses Yr/Yb, settings use Cr/Cb.
+        if node is None and k in (3,4):
+            node=self.opts().find('WhiteBalance/'+('YrGain' if k==3 else 'YbGain'))
         require(node is not None,'Kameran annonserar inte '+path)
         lo,hi=float(node.findtext('Min')),float(node.findtext('Max'))
         require(hi>lo,'Låst intervall '+path)
@@ -179,6 +272,9 @@ class Bridge:
         self.cam,self.timeout=cam,timeout
         self.running={}
         self.focus_step=0
+        self.one_push=False
+        self.lock_at=None
+        self.wb_result=""
         self.manual_until=0
 
     def stop_focus(self):
@@ -200,6 +296,16 @@ class Bridge:
                 except Exception as e:
                     print('STOPP misslyckades',key,e,flush=True)
                     self.running[key]=(time.monotonic()+0.3,stop)
+
+        if self.lock_at is not None and not self.running and time.monotonic()>=self.lock_at:
+            self.lock_at=None
+            try:
+                self.cam.white(0,'lock')
+                self.wb_result="One Push · manuella värden skickade"
+            except Exception as exc:
+                self.one_push=False
+                self.wb_result="One Push misslyckades · kontrollera AWB · "+str(exc)[:120]
+                print(self.wb_result,flush=True)
 
     def execute(self,b):
         c=self.cam
@@ -231,14 +337,16 @@ class Bridge:
                 return bytes([2 if c.ptz(query='position')[{0x38:'autofocus',0x33:'backlight'}[op]]=='on' else 3])
             if op in (0x35,0x39):
                 wb=op==0x35
-                mode=c.settings().findtext(('WhiteBalance' if wb else 'Exposure')+'/Mode')
-                return bytes([{'AUTO':0,'MANUAL':5 if wb else 3}[mode]])
+                if wb:
+                    return bytes([3 if self.one_push else c.white(0)])
+                mode=c.settings().findtext('Exposure/Mode')
+                return bytes([{'AUTO':0,'MANUAL':3}[mode]])
             if op-64 in fields:
                 if op==0x4b and 'MinIris' in c.limits:
                     return c.lens('Iris')
                 if op==0x4d and 'MinBrightness' in c.limits:
                     return c.lens('Brightness')
-                return c.image(op-64)
+                return c.white(op-64) if op in (0x43,0x44) else c.image(op-64)
             raise ValueError('Okänd fråga')
         require(typ==1)
         if cat==6:
@@ -317,7 +425,20 @@ class Bridge:
                 res=c.call('/axis-cgi/com/ptzconfig.cgi?'+urlencode({key:f'IRIZ{n}'}))
                 require(not res.strip().lower().startswith(('error','<')),res[:120])
         elif op==0x35:
-            c.write('WhiteBalance',{0:'AUTO',5:'MANUAL'}[p[0]])
+            require(p in (b'\x00',b'\x03',b'\x05'), 'Okänt WB-läge')
+            if p==b'\x03':
+                # VISCA mode selection is separate from the trigger.
+                self.one_push=True
+            else:
+                c.white(0,p[0])
+                self.one_push=False
+                self.lock_at=None
+            self.wb_result=""
+        elif op==0x10 and p==b'\x05':
+            c.white(0,'measure')
+            self.one_push=True
+            self.lock_at=time.monotonic()+2
+            self.wb_result="One Push · mäter i AUTO"
         elif op==0x39:
             mode={0:'AUTO',3:'MANUAL'}[p[0]]
             c.write('Exposure',mode)
@@ -338,7 +459,13 @@ class Bridge:
                 else:
                     c.lens(name,steps/2 if action=='reset' else action)
             else:
-                c.image(k,action)
+                if k in (3,4):
+                    c.white(k,action)
+                    self.lock_at=None
+                    self.one_push=False
+                    self.wb_result=""
+                else:
+                    c.image(k,action)
         else:
             raise ValueError('Okänt bildkommando')
 
@@ -352,6 +479,8 @@ def serve(a,bridge):
         while not getattr(a,"stop",None) or not a.stop.is_set():
             if bridge:
                 bridge.check()
+                if isinstance(bridge,Bridge):
+                    a.wb_result=bridge.wb_result
             try:
                 raw,addr=sock.recvfrom(1024)
             except socket.timeout:
@@ -379,7 +508,7 @@ def serve(a,bridge):
                     continue
                 now=time.monotonic()
                 cache={k:v for k,v in cache.items() if now-v[0]<3}
-                if (addr,raw) in cache:
+                if len(b)>1 and b[1]==1 and (addr,raw) in cache:
                     sock.sendto(cache[addr,raw][1],addr)
                     continue
             if len(b)<3 or b[-1]!=255:
@@ -398,9 +527,24 @@ def serve(a,bridge):
                 print('Avvisat:',e,flush=True)
                 payload=reply+(b'\x61' if cmd else b'\x60')+b'\x41\xff'
             data=frame(payload)
-            if framed:
+            if framed and cmd:
                 cache[addr,raw]=(time.monotonic(),data)
             sock.sendto(data,addr)
+            if isinstance(bridge,Bridge) and len(b)>=5 and b[2]==4:
+                name={8:"Fokusratt",0x38:"AF",0x48:"Fokus",0x35:"WB",0x10:"One Push",
+                      3:"R-ratt",4:"B-ratt",0x43:"R-Gain",0x44:"B-Gain",
+                      0x4a:"Slutartid",0x4b:"Iris"}.get(b[3])
+                if name:
+                    label=name+(" · fråga" if not cmd else " · kommando")
+                    value=("avvisat · "+getattr(a,'error','')) if payload[1]>=0x60 else "OK"
+                    if payload[1]==0x50:
+                        fields_out=payload[2:-1]
+                        if len(fields_out)==4 and max(fields_out)<16:
+                            value=str(number(fields_out))
+                        elif len(fields_out)==1:
+                            value=str(fields_out[0])
+                    a.feedback={**getattr(a,"feedback",{}),label:
+                                f"{time.strftime('%H:%M:%S')} · {value} · {b.hex(' ')} → {payload.hex(' ')}"}
             print('TX',data.hex(' '),flush=True)
 
 def main():

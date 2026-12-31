@@ -69,7 +69,7 @@ class Mixers:
                 if src=='obs':
                     import obsws_python
                     for logger in ('obsws_python.baseclient','obsws_python.reqs'):
-                        logging.getLogger(logger).setLevel(logging.WARNING)
+                        logging.getLogger(logger).setLevel(logging.CRITICAL)
                     client=obsws_python.ReqClient(host=cfg[src],port=cfg['port'],password=cfg['password'],timeout=2)
                 else:
                     import PyATEMMax
