@@ -1,5 +1,6 @@
-# PTZ Studio 4.1 för Linux
+# PTZ Studio 4.2 för Linux
 
+Se NYTT-4.2.md för kapacitetstest och val av styrprotokoll.
 Läs även NYTT-4.1.md för att välja SDI-profil och öppna den klassiska vyn.
 Se DRIFT.md för snabbprofiler, mätvärden, positioner och WDR.
 Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.

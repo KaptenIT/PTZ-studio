@@ -1,5 +1,6 @@
-# PTZ Studio 4.1 för Linux
+# PTZ Studio 4.2 för Linux
 
+Se NYTT-4.2.md för kapacitetstest och val av styrprotokoll.
 Läs även NYTT-4.1.md för att välja SDI-profil och öppna den klassiska vyn.
 Se DRIFT.md för snabbprofiler, mätvärden, positioner och WDR.
 Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
@@ -29,7 +30,7 @@ Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tid
 
 Ange ID axis-1, unikt NDI-namn och rtsp://ptz:LÖSENORD@192.168.2.111:554/axis-media/media.amp med utbytt och URL-kodat lösenord. Välj kanal 1. Kryssa i Skicka NDI om SDK är installerat. Testa först en kamera. Kontrollera bilden i en NDI-mottagare och använd joysticken försiktigt.
 
-IRIZ använder VISCAIP, LAN, Payload ON, bryggans IP (automatiskt eller vald i panelen) och UDP 52381–52390 för kanal 1–10. Tillåt trafik från kontrollern 192.168.2.119, justerbar med --controller. RTSP i IRIZ kan gå direkt till kameran eller via proxyn. NDI överför bild och eventuellt ljud, PTZ går separat via VISCA. NDI-PTZ-kommandon stöds inte. Kontrollera att IRIZ sparar samma IP med olika portar. Fler samtidiga videoströmmar kräver tillräcklig CPU och nätkapacitet.
+IRIZ använder VISCAIP, LAN, Payload ON, bryggans IP (automatiskt eller vald i panelen) och UDP 52381–52412 för kanal 1–32. Tillåt trafik från kontrollern 192.168.2.119, justerbar med --controller. RTSP i IRIZ kan gå direkt till kameran eller via proxyn. NDI överför bild och eventuellt ljud, PTZ går separat via VISCA. NDI-PTZ-kommandon stöds inte. Kontrollera att IRIZ sparar samma IP med olika portar. Fler samtidiga videoströmmar kräver tillräcklig CPU och nätkapacitet.
 
 Stoppa NDI lämnar styrningen aktiv. Välj Ändra och PTZ av för att stänga enbart styrningen. Ändra visar hela RTSP-adressen inklusive lösenord. Redigera och tryck Spara. PTZ kräver samma konto för RTSP och Axis VAPIX via HTTP 80. Bildreglage via ONVIF kräver också motsvarande behörighet. Två sekunders mjukt rörelsestopp, som kan fördröjas eller utebli vid avbrott. Ha kamerans egen kontroll tillgänglig.
 

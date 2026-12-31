@@ -3,20 +3,50 @@ from ipaddress import IPv4Address
 from types import SimpleNamespace
 from urllib.parse import urlsplit, unquote
 import threading
-import iriz
+import iriz,ptz_outputs
 
 def address(value):
     return str(IPv4Address(value))
 
+def settings(data):
+    mode=data.get('protocol','axis')
+    if not isinstance(mode,str) or mode not in ptz_outputs.PORTS:raise ValueError('Ogiltigt PTZ-protokoll')
+    port=data.get('control_port',ptz_outputs.PORTS[mode])
+    if type(port)!=int or not 1<=port<=65535:raise ValueError('Ogiltig styrport')
+    out=dict(protocol=mode,control_port=port)
+    for name in ('control_host','control_user','control_secret','profile'):
+        v=data.get(name,'')
+        if not isinstance(v,str) or len(v)>256:raise ValueError('Kontrollera styrinställningarna')
+        out[name]=v
+    if out['control_host']:out['control_host']=address(out['control_host'])
+    if mode not in ('axis','onvif'):out.update(control_user='',control_secret='')
+    return out
+
+def target(cfg):
+    return cfg.get('control_host') or urlsplit(cfg['url']).hostname
+
 def credentials(cfg):
-    url = urlsplit(cfg['url'])
-    if not url.username or not url.password:
-        raise ValueError('PTZ kräver användare och lösenord i RTSP-adressen.')
-    try:
-        ip = address(url.hostname)
-    except ValueError:
-        raise ValueError('PTZ kräver kamerans IPv4-adress.')
-    return ip, unquote(url.username), unquote(url.password)
+    url=urlsplit(cfg['url'])
+    ip=address(target(cfg))
+    if cfg.get('protocol','axis') not in ('axis','onvif'):return ip,'',''
+    if cfg.get('control_user') or cfg.get('control_secret') or ip!=url.hostname:
+        if not cfg.get('control_user') or not cfg.get('control_secret'):
+            raise ValueError('Ange separat PTZ-konto och lösenord för styradressen.')
+        return ip,cfg['control_user'],cfg['control_secret']
+    if not url.username or not url.password:raise ValueError('Ange PTZ-konto eller inloggning i RTSP-adressen.')
+    return ip,unquote(url.username),unquote(url.password)
+
+def base(cfg):
+    return 'http://'+target(cfg)+(':'+str(cfg['control_port']) if cfg.get('control_port',80)!=80 else '')
+
+def merge(old,patch):
+    cfg={**old,**patch}
+    if cfg['protocol']!=old['protocol'] and 'control_port' not in patch:
+        cfg.pop('control_port',None)
+    if not patch.get('control_secret'):
+        same=target(cfg)==target(old) and all(cfg.get(k)==old.get(k) for k in ('protocol','control_port','control_user'))
+        cfg['control_secret']=old.get('control_secret','') if same else ''
+    return cfg
 
 def check(cameras):
     slots, hosts = set(), set()
@@ -25,16 +55,18 @@ def check(cameras):
         if not slot:
             continue
         ip = credentials(cfg)[0]
-        if slot in slots or ip in hosts:
-            raise ValueError('Välj en ledig IRIZ-kanal och en unik kameraadress.')
+        endpoint=(ip,cfg.get('control_port',80))
+        if slot in slots or endpoint in hosts:
+            raise ValueError('Välj en ledig IRIZ-kanal och en unik kombination av styradress och port.')
         slots.add(slot)
-        hosts.add(ip)
+        hosts.add(endpoint)
 
 def signature(cfg):
-    return (cfg['ptz'], credentials(cfg), cfg['focus_step']) if cfg and cfg['ptz'] else None
+    return (cfg['ptz'], credentials(cfg), cfg['focus_step'],cfg.get('protocol'),cfg.get('control_port'),cfg.get('profile')) if cfg and cfg['ptz'] else None
 
 class Listener:
     def __init__(self, cfg, bind, controller):
+        self.cfg=cfg
         self.step=cfg["focus_step"]
         self.ip, self.user, self.password = credentials(cfg)
         self.w = SimpleNamespace(bind=bind, controller=controller, port=52380+cfg['ptz'],
@@ -48,7 +80,19 @@ class Listener:
             bridge = None
             try:
                 w.status = 'Ansluter'
-                camera = iriz.Axis('http://'+self.ip, self.user, self.password, None)
+                mode=self.cfg.get('protocol','axis')
+                if mode in ('visca','udp','tcp'):
+                    port=self.cfg['control_port']
+                    if mode!='tcp' and port==w.port and (self.ip==w.bind or self.ip.startswith('127.') or self.ip in interfaces()):
+                        raise ValueError('Styrutgången pekar på den egna lyssnaren')
+                    ptz_outputs.Forward(w,(self.ip,port),mode).serve()
+                    return
+                if mode=='onvif':
+                    bridge=ptz_outputs.Onvif(base(self.cfg),self.user,self.password,self.cfg['profile'])
+                    w.error=''
+                    iriz.serve(w,bridge)
+                    return
+                camera = iriz.Axis(base(self.cfg), self.user, self.password, None)
                 if 'pan' not in camera.ptz(query='position'):
                     raise ValueError('VAPIX PTZ saknas')
                 try:
@@ -85,7 +129,7 @@ def interfaces():
 
 def camera_command(cfg,req):
     ip,user,password=credentials(cfg)
-    cam=iriz.Axis('http://'+ip,user,password,None)
+    cam=iriz.Axis(base(cfg),user,password,None)
     cmd=req['cmd']
     if cmd=='position':
         pos=cam.ptz(query='position')

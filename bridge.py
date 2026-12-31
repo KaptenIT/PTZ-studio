@@ -4,6 +4,7 @@ import argparse, socket, struct
 import control
 import production, tally, multiview
 import relay
+import capacity
 import base64
 import ctypes
 import fcntl
@@ -61,8 +62,8 @@ def validated(data):
         if key in data and not isinstance(data[key], bool):
             raise ValueError("Ogiltigt val för " + key)
     slot = data.get("ptz", 0)
-    if type(slot) is not int or not 0 <= slot <= 10:
-        raise ValueError("IRIZ-kanal måste vara 0–10.")
+    if type(slot) is not int or not 0 <= slot <= MAX_CAMERAS:
+        raise ValueError("IRIZ-kanal måste vara 0–32.")
     mode = data.get("relay", "off")
     if mode not in ("off","copy",*relay.PROFILES) or (mode!="off" and not slot):
         raise ValueError("Välj en IRIZ-kanal för RTSP-proxyn.")
@@ -82,7 +83,7 @@ def validated(data):
     vmix=data.get("vmix",0)
     if type(vmix)!=int or not 0<=vmix<=1000:
         raise ValueError("Ogiltigt vMix-ingångsnummer")
-    return dict(feed=feed,gpu=gpu,standby=standby,substream=substream,vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+    return dict(**control.settings(data),feed=feed,gpu=gpu,standby=standby,substream=substream,vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", False))
 
 
@@ -507,6 +508,7 @@ class Manager:
         self.bind, self.controller = bind, controller
         self.listeners = {}
         self.path = path
+        self.capacity=capacity.Test(path.with_suffix(".capacity.json"),save_config)
         self.lock = threading.RLock()
         self.cameras = load_config(path)
         control.check(self.cameras)
@@ -598,7 +600,7 @@ class Manager:
         with self.lock:
             result = []
             for key, cfg in self.cameras.items():
-                safe = {k: v for k, v in cfg.items() if k != "url"}
+                safe = {k: v for k, v in cfg.items() if k not in ("url","control_secret")}
                 safe["audio_enabled"] = safe.pop("audio")
                 safe["id"] = key
                 if cfg.get('gpu','cpu')!='cpu':
@@ -646,7 +648,7 @@ class Manager:
                 patch = dict(data)
                 if not patch.get("url"):
                     patch.pop("url", None)
-                new[key] = validated({**new[key], **patch})
+                new[key] = validated(control.merge(new[key],patch))
             elif action == "delete":
                 del new[key]
             elif action in ("start", "stop"):
@@ -663,7 +665,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k not in ("ptz","relay","feed","substream","focus_step","vmix")} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay","feed","substream","focus_step","vmix","protocol","control_host","control_user","control_port","control_secret","profile")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -697,6 +699,7 @@ class Manager:
                 self.streams[key] = Stream(new[key])
 
     def close(self):
+        self.capacity.close()
         with self.lock:
             for listener in self.listeners.values():
                 listener.w.stop.set()
@@ -781,6 +784,8 @@ class Handler(BaseHTTPRequestHandler):
                     seq,jpeg=pair
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+str(len(jpeg)).encode()+b"\r\n\r\n"+jpeg+b"\r\n")
             except OSError: pass
+        elif self.path == "/api/capacity":
+            self.reply(200,self.server.manager.capacity.snapshot())
         elif self.path == "/api/production":
             m=self.server.manager
             mix=m.tally.mix
@@ -809,6 +814,11 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") in ("benchmark","cancel-benchmark"):
+                test=self.server.manager.capacity
+                if req["action"]=="benchmark": test.start(req)
+                else: test.cancel()
+                return self.reply(200,test.snapshot())
             if req.get("action")=="grid":
                 self.server.manager.set_grid(req)
                 return self.reply(200,{"ok":True})
@@ -831,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                 manager=self.server.manager
                 with manager.lock:
                     cfg=manager.cameras[req["id"]]
-                    if not cfg["ptz"] or req.get("ip")!=control.credentials(cfg)[0]:
+                    if cfg["protocol"]!="axis" or not cfg["ptz"] or req.get("ip")!=control.credentials(cfg)[0]:
                         raise ValueError("Kontrollera Axis-kanalen")
                 try: result=control.camera_command(cfg,req)
                 except Exception:
@@ -842,11 +852,11 @@ class Handler(BaseHTTPRequestHandler):
                 manager=self.server.manager
                 with manager.lock:
                     cfg=manager.cameras[req["id"]]
-                    if not cfg["ptz"]:
-                        raise ValueError("PTZ är avstängt")
+                    if not cfg["ptz"] or cfg["protocol"]!="axis":
+                        raise ValueError("Fokus kräver Axis")
                     ip,user,password=control.credentials(cfg)
                 try:
-                    pos=control.iriz.Axis("http://"+ip,user,password,None).ptz(query="position")
+                    pos=control.iriz.Axis(control.base(cfg),user,password,None).ptz(query="position")
                 except Exception:
                     return self.reply(502, {"error":"Kunde inte läsa fokus från Axis."})
                 return self.reply(200, {key:pos.get(key,"?") for key in ("focus","autofocus","zoom")})
