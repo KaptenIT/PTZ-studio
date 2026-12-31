@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PTZ Studio – RTSP till NDI</title>
+<style>
+:root{color-scheme:dark;--bg:#0e151d;--surface:#141f2b;--surface2:#1b2936;--line:#2b3b4b;--text:#edf4fa;--muted:#9bb0c1;--accent:#72d7c6;--green:#80e1a1;--warn:#ffd183;--danger:#ff9ea0;--r:15px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+header{border-bottom:1px solid var(--line);background:#121c26}header>div{max-width:1220px;margin:auto;padding:21px 28px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:13px;font-size:19px;font-weight:700;letter-spacing:-.4px}.mark{width:37px;height:37px;border:1px solid #467e7c;border-radius:11px;display:grid;place-items:center;color:var(--accent);font-size:23px;background:#1a353c}
+.server{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}.dot{display:inline-block;width:8px;height:8px;background:var(--green);border-radius:50%}.offline .dot{background:var(--danger)}
+main{max-width:1220px;margin:auto;padding:32px 28px 48px}.top{display:flex;align-items:end;justify-content:space-between;gap:18px;margin-bottom:24px}h1{font-size:32px;line-height:1.15;letter-spacing:-1.1px;margin:0 0 7px}p{margin:0;color:var(--muted)}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px}.metric{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:17px 20px}.metric p{font-size:13px}.metric strong{display:block;font-size:30px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.3}
+.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(295px,1fr);gap:20px;align-items:start}.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.panel-heading{padding:17px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px}h2{font-size:17px;margin:0}.tablewrap{overflow:auto}.camera{padding:17px 20px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:10px}.camera:last-child{border-bottom:0}.cam-title{font-weight:650;font-size:16px;word-break:break-word}.host,.details,.message{font-size:13px;color:var(--muted);overflow-wrap:anywhere}.details{margin-top:7px}.message{margin-top:3px}.buttons{display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.state{display:inline-flex;align-items:center;gap:6px;border-radius:24px;padding:4px 10px;font-size:12px;font-weight:600;background:#273545;color:var(--muted);margin:0 0 6px}.live{color:var(--green);background:#203a32}.retrying,.connecting,.starting{color:var(--warn);background:#3e3426}.state:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.camera-right{text-align:right}
+button{border:1px solid var(--line);color:var(--text);background:var(--surface2);border-radius:8px;padding:8px 11px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.primary{background:var(--accent);color:#082923;border-color:var(--accent);font-weight:750}.danger{color:var(--danger)}button:disabled{opacity:.55;cursor:not-allowed}
+form{padding:20px;display:grid;gap:15px}label{font-size:13px;font-weight:650;display:block;margin-bottom:6px}input:not([type=checkbox]),select{width:100%;border:1px solid var(--line);background:#101a24;color:var(--text);padding:10px 11px;border-radius:8px;font:inherit;min-width:0}input::placeholder{color:#7b91a3}.formrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}.checks{display:flex;gap:16px;flex-wrap:wrap}.checks label{margin:0;display:flex;align-items:center;gap:7px;font-weight:500}input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}.help{font-size:12px;color:var(--muted);display:block;margin-top:5px}.form-actions{display:flex;gap:8px}.form-actions .primary{flex:1;padding:11px}.notice{margin:0 0 17px;border-radius:10px;padding:12px 15px;background:#203a32;color:var(--green);overflow-wrap:anywhere}.notice.error{background:#40252b;color:var(--danger)}.notice[hidden]{display:none}.empty{text-align:center;padding:45px 20px;color:var(--muted)}.empty-symbol{display:block;font-size:28px;color:var(--accent);margin-bottom:8px}footer{color:var(--muted);font-size:12px;text-align:center;margin-top:27px}a{color:var(--accent)}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.formpanel{grid-row:1}.top{align-items:flex-start}}@media(max-width:550px){header>div,main{padding-left:15px;padding-right:15px}.summary{gap:7px}.metric{padding:12px 10px}.metric strong{font-size:24px}.metric p{font-size:11px}.camera{grid-template-columns:1fr}.camera-right{text-align:left}.buttons{justify-content:flex-start}.server{font-size:11px}.brand{font-size:16px}h1{font-size:28px}}
+</style>
+</head>
+<body>
+<header><div><div class="brand"><div class="mark" aria-hidden="true">↗</div> PTZ Studio</div><div class="server" id="server"><span class="dot"></span><span id="server-status">Ansluter…</span></div></div></header>
+<main>
+<div class="top"><div><h1>Kameror</h1><p>VISCA IP till Axis · RTSP till NDI® High Bandwidth</p></div></div>
+<div class="summary"><div class="metric"><p>Alla kameror</p><strong id="total">–</strong></div><div class="metric"><p>Skickar NDI</p><strong id="live" style="color:var(--green)">–</strong></div><div class="metric"><p>Ansluter igen</p><strong id="retry" style="color:var(--warn)">–</strong></div></div>
+<div class="notice" role="status" id="notice" hidden></div>
+<div class="layout">
+<section class="panel"><div class="panel-heading"><h2>Kameror och kanaler</h2><button id="refresh" type="button">Uppdatera</button></div><div id="cameras"><div class="empty">Hämtar kameror…</div></div></section>
+<section class="panel formpanel"><div class="panel-heading"><h2 id="form-title">Lägg till kamera</h2></div>
+<form id="camera-form">
+<div><label for="id">Kamera-ID</label><input id="id" name="id" required maxlength="48" pattern="[a-zA-Z0-9_\-]+" placeholder="axis-1" autocomplete="off"></div>
+<div><label for="name">NDI-namn</label><input id="name" name="name" required maxlength="180" placeholder="Kamera 1" autocomplete="off"></div>
+<div><label for="url">RTSP-adress</label><input id="url" name="url" type="password" required placeholder="rtsp://192.168.1.100/axis-media/media.amp" autocomplete="new-password"><span class="help" id="urlhelp">Använd rtsp://användare:lösenord@adress/ström vid inloggning.</span><button type="button" id="showurl" style="margin-top:7px">Visa adress</button></div>
+<div class="formrow"><div><label for="transport">Transport</label><select id="transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div><div><label for="resolution">Upplösning</label><select id="resolution"><option value="auto">Automatisk</option><option value="1280x720">720p</option><option value="1920x1080">1080p</option><option value="3840x2160">2160p</option></select></div></div>
+<div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
+<div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
+<span class="help">Axis via HTTP port 80. Använder samma IPv4-adress och konto som RTSP. PTZ kan köras med NDI avstängt.</span></div>
+<div class="checks"><label><input id="audio" type="checkbox" checked> Överför ljud</label><label><input id="enabled" type="checkbox" checked> Skicka NDI</label></div>
+<div class="form-actions"><button type="submit" class="primary" id="submit">Lägg till kamera</button><button type="button" id="cancel" hidden>Avbryt</button></div>
+</form>
+</section>
+</div>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.0</footer>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let cams=[], editing=null, busy=false, loading=false;
+const states={live:"Skickar NDI",connecting:"Ansluter",starting:"Startar",retrying:"Återansluter",stopped:"Stoppad"};
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function feedback(msg,error=false){$("notice").textContent=msg;$("notice").className="notice"+(error?" error":"");$("notice").hidden=false}
+function button(txt,handler,cls){const b=el("button",cls,txt);b.type="button";b.onclick=handler;b.disabled=busy;return b}
+for(let n=1;n<=10;n++)$("ptz").add(new Option("Kanal "+n+" · UDP "+(52380+n),n));
+function render(){
+ $("total").textContent=cams.length;$("live").textContent=cams.filter(c=>c.state==="live").length;
+ $("retry").textContent=cams.filter(c=>["retrying","connecting","starting"].includes(c.state)).length;
+ const holder=$("cameras");holder.replaceChildren();
+ if(!cams.length){let e=el("div","empty");e.append(el("span","empty-symbol","＋"),el("div",null,"Inga kameror tillagda."),el("div",null,"Lägg till en RTSP-källa för att börja."));holder.append(e);return}
+ for(const c of cams){
+  const card=el("article","camera");const left=el("div"),right=el("div","camera-right");
+  left.append(el("div","cam-title",c.name),el("div","host",c.id+" · "+c.source_host));
+  if(c.ptz){
+   left.append(el("div","details","IRIZ "+c.ptz+" · "+c.bind+":"+(52380+c.ptz)+" · "+c.ptz_state));
+   left.append(el("div","message","Kontroller "+c.controller+(c.ptz_last?" · Senast "+c.ptz_last:"")));
+   if(c.ptz_error)left.append(el("div","message","Senaste PTZ-fel · "+c.ptz_error))
+  }
+  const parts=[c.transport.toUpperCase()];
+  if(c.width&&c.height)parts.push(c.width+" × "+c.height);
+  if(c.target_fps&&c.width)parts.push(c.target_fps+" fps");
+  if(c.actual_fps!==null&&c.actual_fps!==undefined)parts.push(c.actual_fps+" fps faktiskt");
+  if(c.audio===true)parts.push("Stereo");
+  if(c.audio===false)parts.push("Utan ljud");
+  left.append(el("div","details",parts.join(" · ")),el("div","message",c.message||""));
+  right.append(el("span","state "+c.state,states[c.state]||c.state));
+  const actions=el("div","buttons");
+  actions.append(button(c.enabled?"Stoppa NDI":"Starta NDI",()=>change(c.enabled?"stop":"start",c.id)),button("Ändra",()=>edit(c)),button("Ta bort",()=>{if(confirm("Ta bort "+c.name+"?"))change("delete",c.id)},"danger"));
+  right.append(actions);card.append(left,right);holder.append(card)
+ }
+}
+async function request(path,options){const res=await fetch(path,{cache:"no-store",...options});if(!res.ok){let msg="Serverfel ("+res.status+")";try{msg=(await res.json()).error||msg}catch{}throw Error(msg)}return res.json()}
+async function refresh(){if(loading)return;loading=true;try{cams=await request("/api/cameras");$("server").classList.remove("offline");$("server-status").textContent="Server ansluten";render()}catch(e){$("server").classList.add("offline");$("server-status").textContent="Server ej nåbar";if(!cams.length)$("cameras").textContent="Kan inte ansluta till servern."}finally{loading=false}}
+async function change(action,id,camera){if(busy)return false;busy=true;render();$("submit").disabled=true;
+ try{await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action,id,camera})});feedback("Ändringen sparades.");return true}
+ catch(e){feedback(e.message,true);return false}
+ finally{busy=false;$("submit").disabled=false;render();await refresh()}
+}
+function reset(){editing=null;$("camera-form").reset();$("id").disabled=false;$("url").required=true;$("url").type="password";$("showurl").textContent="Visa adress";$("urlhelp").textContent="Använd rtsp://användare:lösenord@adress/ström vid inloggning.";$("form-title").textContent="Lägg till kamera";$("submit").textContent="Lägg till kamera";$("cancel").hidden=true}
+function edit(c){editing=c.id;$("ptz").value=c.ptz;$("id").value=c.id;$("id").disabled=true;$("name").value=c.name;$("url").value="";$("url").required=false;$("url").type="password";$("showurl").textContent="Visa adress";$("urlhelp").textContent="Låt fältet vara tomt för att behålla nuvarande RTSP-adress.";$("transport").value=c.transport;$("resolution").value=c.resolution;$("fps").value=c.fps;$("audio").checked=c.audio_enabled;$("enabled").checked=c.enabled;$("form-title").textContent="Ändra kamera";$("submit").textContent="Spara";$("cancel").hidden=false;$("camera-form").scrollIntoView({behavior:"smooth",block:"nearest"});$("name").focus()}
+$("cancel").onclick=reset;$("refresh").onclick=refresh;
+$("showurl").onclick=()=>{let reveal=$("url").type==="password";$("url").type=reveal?"text":"password";$("showurl").textContent=reveal?"Dölj adress":"Visa adress"};
+$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
+refresh();setInterval(()=>{if(!busy)refresh()},2000);
+</script>
+</body>
+</html>

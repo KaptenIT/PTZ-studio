@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
+import argparse
+import control
+import base64
+import ctypes
+import fcntl
+import getpass
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from fractions import Fraction
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+
+ROOT = Path(__file__).resolve().parent
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "ptz-studio" / "cameras.json"
+LIB = ROOT / "libbridge.so"
+ID = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
+MAX_CAMERAS = 32
+
+
+def validated(data):
+    if not isinstance(data, dict):
+        raise ValueError("Ogiltig kamerakonfiguration.")
+    name = str(data.get("name", "")).strip()
+    if not name or len(name.encode("utf-8")) > 180 or re.search(r'[\\/:*?"<>|\x00-\x1f]', name):
+        raise ValueError("Ange ett giltigt NDI-namn (max 180 byte).")
+    url = str(data.get("url", "")).strip()
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("rtsp", "rtsps") or not parsed.hostname or len(url) > 4096 or any(ord(c) < 33 for c in url):
+            raise ValueError()
+        _ = parsed.port
+    except ValueError:
+        raise ValueError("Ange en giltig rtsp:// eller rtsps://-adress. URL-koda specialtecken.")
+    transport = data.get("transport", "tcp")
+    if transport not in ("tcp", "udp"):
+        raise ValueError("Transport måste vara TCP eller UDP.")
+    resolution = data.get("resolution", "auto")
+    if resolution not in ("auto", "1280x720", "1920x1080", "3840x2160"):
+        raise ValueError("Ogiltig upplösning.")
+    fps = str(data.get("fps", "auto"))
+    if fps not in ("auto", "25", "30", "50", "60", "30000/1001", "60000/1001"):
+        raise ValueError("Ogiltig bildfrekvens.")
+    for key in ("audio", "enabled"):
+        if key in data and not isinstance(data[key], bool):
+            raise ValueError("Ogiltigt val för " + key)
+    slot = data.get("ptz", 0)
+    if type(slot) is not int or not 0 <= slot <= 10:
+        raise ValueError("IRIZ-kanal måste vara 0–10.")
+    return dict(ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+                fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
+
+
+def load_config(path):
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict) or len(data) > MAX_CAMERAS:
+        raise ValueError("Ogiltig konfigurationsfil.")
+    result = {}
+    seen = set()
+    for key, value in data.items():
+        if not ID.fullmatch(key):
+            raise ValueError("Ogiltigt kamera-ID.")
+        c = validated(value)
+        if c["name"].casefold() in seen:
+            raise ValueError("Dubbla NDI-namn i konfigurationen.")
+        seen.add(c["name"].casefold())
+        result[key] = c
+    return result
+
+
+def save_config(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=".cameras-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+class NDI:
+    def __init__(self):
+        try:
+            self.lib = ctypes.CDLL(str(LIB))
+        except OSError:
+            raise RuntimeError("NDI-biblioteket saknas eller kan inte laddas. Kör install.sh/doctor.")
+        p = ctypes.c_void_p
+        i = ctypes.c_int
+        for name, args, rest in (
+            ("bridge_init", [], i), ("bridge_shutdown", [], None),
+            ("bridge_create", [ctypes.c_char_p], p), ("bridge_destroy", [p], None),
+            ("bridge_video", [p, p, i, i, i, i], i),
+            ("bridge_audio", [p, p, i], i),
+        ):
+            fn = getattr(self.lib, name)
+            fn.argtypes, fn.restype = args, rest
+        if not self.lib.bridge_init():
+            raise RuntimeError("NDI SDK kunde inte initieras (kontrollera SDK och CPU).")
+
+    def close(self):
+        self.lib.bridge_shutdown()
+
+
+def doctor():
+    for command in ("ffmpeg", "ffprobe"):
+        if not shutil.which(command):
+            raise RuntimeError(command + " saknas i PATH.")
+    ndi = NDI()
+    sender = ndi.lib.bridge_create(b"RTSP bridge diagnostic")
+    if not sender:
+        ndi.close()
+        raise RuntimeError("NDI-sändaren kunde inte skapas.")
+    ndi.lib.bridge_destroy(sender)
+    ndi.close()
+    print("OK: FFmpeg, FFprobe, NDI SDK och skapande av NDI-sändare.")
+
+
+def input_options(config):
+    if urlsplit(config["url"]).scheme in ("rtsp", "rtsps"):
+        return ["-rtsp_transport", config["transport"], "-timeout", "6000000"]
+    return []  # internal fixture tests only
+
+
+def probe(config):
+    command = ["ffprobe", "-v", "error", *input_options(config),
+               "-show_entries", "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio",
+               "-of", "json", config["url"]]
+    try:
+        result = sp.run(command, capture_output=True, timeout=15, check=True)
+        streams = json.loads(result.stdout)["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        w, h = int(video["width"]), int(video["height"])
+        if w <= 0 or h <= 0:
+            raise ValueError()
+    except (sp.SubprocessError, OSError, StopIteration, KeyError, ValueError):
+        raise RuntimeError("Kan inte läsa RTSP-videon. Kontrollera adress, nätverk och inloggning.")
+    if config["resolution"] != "auto":
+        w, h = map(int, config["resolution"].split("x"))
+    else:
+        w, h = (w + 1) // 2 * 2, (h + 1) // 2 * 2
+    if w > 3840 or h > 2160 or w < 2 or h < 2:
+        raise RuntimeError("Upplösningen stöds inte i Auto; välj en fast upplösning upp till 4K.")
+    rate = None
+    for value in ([config["fps"]] if config["fps"] != "auto" else
+                  [video.get("avg_frame_rate"), video.get("r_frame_rate"), "25"]):
+        try:
+            f = Fraction(value).limit_denominator(1001)
+            if 1 <= f <= 120:
+                rate = f
+                break
+        except (ValueError, TypeError, ZeroDivisionError):
+            pass
+    if rate is None:
+        rate = Fraction(25)
+    audio = config["audio"] and any(s["codec_type"] == "audio" for s in streams)
+    return w, h, rate, audio
+
+
+def ffmpeg_command(config, w, h, rate, audio_fd=None):
+    f = f"{rate.numerator}/{rate.denominator}"
+    vf = (f"bwdif=mode=send_frame:deint=interlaced,"
+          f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+          f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={f}")
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+           *input_options(config), "-i", config["url"],
+           "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", vf,
+           "-c:v", "rawvideo", "-pix_fmt", "uyvy422", "-threads:v", "1",
+           "-f", "rawvideo", "pipe:1"]
+    if audio_fd is not None:
+        cmd += ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000",
+                "-c:a", "pcm_f32le", "-f", "f32le", f"pipe:{audio_fd}"]
+    return cmd
+
+
+def read_exact(file, buf):
+    view = memoryview(buf)
+    offset = 0
+    while offset < len(view):
+        n = file.readinto(view[offset:])
+        if not n:
+            return False
+        offset += n
+    return True
+
+
+def emit(**data):
+    print(json.dumps(data, ensure_ascii=False), flush=True)
+
+
+def worker(config):
+    emit(state="connecting", message="Ansluter till RTSP…")
+    w, h, rate, audio = probe(config)
+    ndi = NDI()
+    sender = ndi.lib.bridge_create(config["name"].encode())
+    if not sender:
+        ndi.close()
+        raise RuntimeError("NDI-källan kunde inte skapas.")
+    proc = None
+    audio_thread = None
+    audio_error = threading.Event()
+    ar = aw = None
+    try:
+        if audio:
+            ar, aw = os.pipe()
+        proc = sp.Popen(ffmpeg_command(config, w, h, rate, aw),
+                        stdout=sp.PIPE, stderr=sp.DEVNULL, stdin=sp.DEVNULL,
+                        pass_fds=(aw,) if aw is not None else (), bufsize=0)
+        if aw is not None:
+            os.close(aw)
+            aw = None
+
+        def send_audio():
+            try:
+                # 20 ms of PCM at 48 kHz, stereo float32.
+                buf = bytearray(960 * 2 * 4)
+                cbuf = (ctypes.c_ubyte * len(buf)).from_buffer(buf)
+                with os.fdopen(ar, "rb", buffering=0) as af:
+                    while read_exact(af, buf):
+                        if not ndi.lib.bridge_audio(sender, cbuf, 960):
+                            audio_error.set()
+                            return
+            except (OSError, ValueError):
+                audio_error.set()
+
+        if audio:
+            audio_thread = threading.Thread(target=send_audio, daemon=True)
+            audio_thread.start()
+        buf = bytearray(w * h * 2)
+        cbuf = (ctypes.c_ubyte * len(buf)).from_buffer(buf)
+        total = count = 0
+        since = time.monotonic()
+        while read_exact(proc.stdout, buf):
+            if audio_error.is_set():
+                raise RuntimeError("Ljudströmmen kunde inte skickas.")
+            if not ndi.lib.bridge_video(sender, cbuf, w, h, rate.numerator, rate.denominator):
+                raise RuntimeError("Videobilden kunde inte skickas till NDI.")
+            total += 1
+            count += 1
+            now = time.monotonic()
+            if total == 1 or now - since >= 2:
+                fps_actual = None if total == 1 else round(count / (now - since), 1)
+                emit(state="live", message="Skickar NDI", width=w, height=h,
+                     target_fps=str(rate), actual_fps=fps_actual, audio=audio, frames=total)
+                since, count = now, 0
+        raise RuntimeError("RTSP-strömmen avbröts.")
+    finally:
+        if proc:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            if proc.stdout:
+                proc.stdout.close()
+        if aw is not None:
+            os.close(aw)
+        if audio_thread:
+            audio_thread.join(timeout=2)
+            if audio_thread.is_alive():
+                # Do not destroy a sender while another thread is inside SDK.
+                os._exit(1)
+        elif ar is not None:
+            os.close(ar)
+        ndi.lib.bridge_destroy(sender)
+        ndi.close()
+
+
+def kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=2)
+    except sp.TimeoutExpired:
+        pass
+    # Worker early exit can leave FFmpeg in its process group.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+class Stream:
+    def __init__(self, config):
+        self.config = config
+        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.info = {"state": "starting", "message": "Startar…", "retries": 0}
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def status(self):
+        with self.lock:
+            return dict(self.info)
+
+    def set(self, **kw):
+        with self.lock:
+            self.info.update(kw)
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=5)
+        return not self.thread.is_alive()
+
+    def loop(self):
+        retries = 0
+        while not self.stop_event.is_set():
+            proc = None
+            self.set(state="connecting", message="Ansluter till RTSP…",
+                     retries=retries, actual_fps=None, width=None, height=None, audio=None, frames=0)
+            last = time.monotonic()
+            live_since = None
+            reason = "Anslutningen avbröts."
+            try:
+                proc = sp.Popen([sys.executable, str(ROOT / "bridge.py"), "_worker"],
+                                stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                                start_new_session=True, bufsize=0)
+                proc.stdin.write(json.dumps(self.config).encode())
+                proc.stdin.close()
+                with selectors.DefaultSelector() as sel:
+                    sel.register(proc.stdout, selectors.EVENT_READ)
+                    pending = b""
+                    while not self.stop_event.is_set():
+                        events = sel.select(0.35)
+                        if events:
+                            data = os.read(proc.stdout.fileno(), 65536)
+                            if not data:
+                                break
+                            pending += data
+                            if len(pending) > 65536:
+                                break
+                            while b"\n" in pending:
+                                line, pending = pending.split(b"\n", 1)
+                                try:
+                                    item = json.loads(line)
+                                except ValueError:
+                                    continue
+                                last = time.monotonic()
+                                if item.get("state") == "error":
+                                    reason = item.get("message", reason)
+                                else:
+                                    self.set(**item)
+                                    if item.get("state") == "live" and live_since is None:
+                                        live_since = last
+                        if time.monotonic() - last > 32:
+                            reason = "Ingen videobild inom 32 sekunder."
+                            break
+            except (OSError, ValueError):
+                reason = "Konverteringsprocessen kunde inte starta."
+            finally:
+                if proc:
+                    kill_group(proc)
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stdin and not proc.stdin.closed:
+                        proc.stdin.close()
+            if self.stop_event.is_set():
+                break
+            if live_since is not None and time.monotonic() - live_since > 20:
+                retries = 0
+            retries += 1
+            delay = min(3 * 2 ** min(retries - 1, 4), 30)
+            self.set(state="retrying", message=f"{reason} Nytt försök om {delay} s.",
+                     retries=retries, actual_fps=None)
+            self.stop_event.wait(delay)
+        self.set(state="stopped", message="Stoppad", actual_fps=None)
+
+
+class Manager:
+    def __init__(self, path, bind="192.168.2.78", controller="192.168.2.119"):
+        self.bind, self.controller = bind, controller
+        self.listeners = {}
+        self.path = path
+        self.lock = threading.RLock()
+        self.cameras = load_config(path)
+        control.check(self.cameras)
+        self.streams = {}
+        for key, config in self.cameras.items():
+            if config["ptz"]:
+                self.listeners[key] = control.Listener(config, bind, controller)
+            if config["enabled"]:
+                self.streams[key] = Stream(config)
+
+    def list(self):
+        with self.lock:
+            result = []
+            for key, cfg in self.cameras.items():
+                safe = {k: v for k, v in cfg.items() if k != "url"}
+                safe["audio_enabled"] = safe.pop("audio")
+                safe["id"] = key
+                safe["source_host"] = urlsplit(cfg["url"]).hostname
+                safe.update(self.streams[key].status() if key in self.streams else
+                            {"state": "stopped", "message": "Stoppad", "retries": 0})
+                listener = self.listeners.get(key)
+                safe.update(bind=self.bind, controller=self.controller)
+                if listener:
+                    w = listener.w
+                    safe.update(ptz_state=w.status, ptz_last=w.last, ptz_error=w.error)
+                result.append(safe)
+            return result
+
+    def change(self, action, key, data=None):
+        with self.lock:
+            if not isinstance(key, str) or not ID.fullmatch(key):
+                raise ValueError("Ogiltigt kamera-ID.")
+            new = dict(self.cameras)
+            if action == "add":
+                if key in new:
+                    raise ValueError("Kamera-ID används redan.")
+                if len(new) >= MAX_CAMERAS:
+                    raise ValueError("För många kameror.")
+                new[key] = validated(data)
+            elif key not in new:
+                raise ValueError("Kameran finns inte.")
+            elif action == "edit":
+                if not isinstance(data, dict):
+                    raise ValueError("Ogiltig konfigurering.")
+                patch = dict(data)
+                if not patch.get("url"):
+                    patch.pop("url", None)
+                new[key] = validated({**new[key], **patch})
+            elif action == "delete":
+                del new[key]
+            elif action in ("start", "stop"):
+                new[key] = {**new[key], "enabled": action == "start"}
+            else:
+                raise ValueError("Okänd åtgärd.")
+            if len({c["name"].casefold() for c in new.values()}) != len(new):
+                raise ValueError("NDI-namnet används redan.")
+            if new == self.cameras:
+                return
+            control.check(new)
+            before, after = self.cameras.get(key), new.get(key)
+            ptz_change = control.signature(before) != control.signature(after)
+            def video(row):
+                return {k:v for k,v in row.items() if k != "ptz"} if row else None
+            video_change = video(before) != video(after)
+            old = self.streams.get(key) if video_change else None
+            if old and not old.stop():
+                raise RuntimeError("Kameraprocessen stoppas; försök igen.")
+            if old:
+                self.streams.pop(key, None)
+            try:
+                save_config(self.path, new)
+            except OSError:
+                previous = self.cameras.get(key)
+                if old and previous and previous["enabled"]:
+                    self.streams[key] = Stream(previous)
+                raise
+            self.cameras = new
+            if ptz_change:
+                listener = self.listeners.pop(key, None)
+                if listener:
+                    listener.stop()
+                if after and after["ptz"]:
+                    self.listeners[key] = control.Listener(after, self.bind, self.controller)
+            if video_change and key in new and new[key]["enabled"]:
+                self.streams[key] = Stream(new[key])
+
+    def close(self):
+        with self.lock:
+            for listener in self.listeners.values():
+                listener.w.stop.set()
+            for stream in self.streams.values():
+                stream.stop_event.set()
+            for listener in self.listeners.values():
+                listener.stop()
+            for stream in self.streams.values():
+                stream.stop()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CameraBridge/1.0"
+    def log_message(self, *_):
+        pass  # do not log requests or RTSP credentials
+
+    def reply(self, status, body, mime="application/json", headers=None):
+        raw = json.dumps(body, ensure_ascii=False).encode() if mime == "application/json" else body
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def authorize(self):
+        password = self.server.password
+        if password:
+            expected = "Basic " + base64.b64encode(("bridge:" + password).encode()).decode()
+            if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected.encode()):
+                self.reply(401, {"error": "Inloggning krävs."},
+                           headers={"WWW-Authenticate": 'Basic realm="Camera Bridge", charset="UTF-8"'})
+                return False
+        else:
+            host = self.headers.get("Host", "").lower()
+            allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+            if self.server.server_port == 80:
+                allowed |= {"127.0.0.1", "localhost"}
+            if host not in allowed:
+                self.reply(403, {"error": "Endast lokal åtkomst."})
+                return False
+        return True
+
+    def do_GET(self):
+        if not self.authorize():
+            return
+        if self.path == "/":
+            self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/cameras":
+            self.reply(200, self.server.manager.list())
+        else:
+            self.reply(404, {"error": "Sidan finns inte."})
+
+    def do_POST(self):
+        if not self.authorize():
+            return
+        if self.path != "/api/change":
+            return self.reply(404, {"error": "Sidan finns inte."})
+        if self.headers.get("X-Bridge-Request") != "1" or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.reply(403, {"error": "Ogiltig förfrågan."})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16384:
+                raise ValueError("Ogiltig storlek.")
+            self.connection.settimeout(10)
+            req = json.loads(self.rfile.read(length))
+            if not isinstance(req, dict):
+                raise ValueError("Ogiltig förfrågan.")
+            self.server.manager.change(req.get("action"), req.get("id"), req.get("camera"))
+            self.reply(200, {"ok": True})
+        except (ValueError, TypeError, KeyError, TimeoutError) as exc:
+            self.reply(400, {"error": str(exc) if isinstance(exc, ValueError) else "Ogiltig förfrågan."})
+        except (OSError, RuntimeError):
+            self.reply(500, {"error": "Ändringen kunde inte sparas eller kameran stoppas."})
+
+
+def serve(args):
+    password = ""
+    if args.password_file:
+        password = Path(args.password_file).read_text().rstrip("\r\n")
+        if len(password) < 12:
+            raise ValueError("Använd ett webblösenord på minst 12 tecken.")
+    if args.host not in ("127.0.0.1", "localhost") and not password:
+        raise ValueError("Nätverksåtkomst kräver --password-file; använd helst SSH-tunnel.")
+    path = Path(args.config).expanduser()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lockfile = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("En annan server använder redan konfigurationen.")
+        manager = Manager(path, args.bind, args.controller)
+        server = None
+        try:
+            server = ThreadingHTTPServer((args.host, args.port), Handler)
+            server.manager, server.password = manager, password
+            server.timeout = 0.4
+            done = threading.Event()
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, lambda *_: done.set())
+            print(f"Webbgränssnitt: http://{args.host}:{server.server_port}", flush=True)
+            while not done.is_set():
+                server.handle_request()
+        finally:
+            if server:
+                server.server_close()
+            manager.close()
+    finally:
+        os.close(lockfile)
+
+
+def api(args, action=None, **data):
+    base = args.server.rstrip("/")
+    if urlsplit(base).scheme not in ("http", "https"):
+        raise ValueError("Ange en http:// eller https://-server.")
+    headers = {}
+    password = os.environ.get("BRIDGE_PASSWORD")
+    if password is None and args.password_file:
+        password = Path(args.password_file).read_text().rstrip("\r\n")
+    if password:
+        headers["Authorization"] = "Basic " + base64.b64encode(("bridge:" + password).encode()).decode()
+    if action:
+        headers.update({"Content-Type": "application/json", "X-Bridge-Request": "1"})
+        req = Request(base + "/api/change", data=json.dumps(dict(action=action, **data)).encode(), headers=headers)
+    else:
+        req = Request(base + "/api/cameras", headers=headers)
+    try:
+        with urlopen(req, timeout=15) as result:
+            return json.load(result)
+    except HTTPError as exc:
+        try:
+            reason = json.load(exc).get("error", "HTTP-fel")
+        except ValueError:
+            reason = "HTTP-fel"
+        raise RuntimeError(reason)
+    except URLError:
+        raise RuntimeError("Kan inte nå webbservern. Starta rtsp-ndi serve först.")
+
+
+def camera_args(parser, edit=False):
+    if not edit:
+        parser.add_argument("name")
+    else:
+        parser.add_argument("--name")
+    parser.add_argument("--url", help="RTSP-adress; utelämna vid add/run för dold inmatning")
+    parser.add_argument("--transport", choices=["tcp", "udp"], default=None if edit else "tcp")
+    parser.add_argument("--resolution", choices=["auto", "1280x720", "1920x1080", "3840x2160"], default=None if edit else "auto")
+    parser.add_argument("--fps", choices=["auto", "25", "30", "50", "60", "30000/1001", "60000/1001"], default=None if edit else "auto")
+    parser.add_argument("--audio", action=argparse.BooleanOptionalAction, default=None if edit else True)
+
+
+def camera_from_args(args, edit=False):
+    c = {k: getattr(args, k) for k in ("name", "url", "transport", "resolution", "fps", "audio")
+         if getattr(args, k) is not None}
+    if not edit and not c.get("url"):
+        c["url"] = getpass.getpass("RTSP-adress (dold inmatning): ")
+    return c if edit else validated(c)
+
+
+def foreground(args):
+    c = camera_from_args(args)
+    doctor()
+    stream = Stream(c)
+    done = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: done.set())
+    try:
+        old = None
+        while not done.wait(0.5):
+            status = stream.status()
+            msg = status.get("message")
+            if msg != old:
+                print(msg, flush=True)
+                old = msg
+    finally:
+        stream.stop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Konvertera RTSP-kameror till NDI High Bandwidth.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    web = sub.add_parser("serve", help="Webbserver och kameraövervakning")
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=8080)
+    web.add_argument("--bind", type=control.address, default="192.168.2.78")
+    web.add_argument("--controller", type=control.address, default="192.168.2.119")
+    web.add_argument("--config", default=str(CONFIG))
+    web.add_argument("--password-file")
+    sub.add_parser("doctor", help="Kontrollera FFmpeg och NDI SDK")
+    run = sub.add_parser("run", help="Kör en kamera direkt i terminalen")
+    camera_args(run)
+    parents = argparse.ArgumentParser(add_help=False)
+    parents.add_argument("--server", default="http://127.0.0.1:8080")
+    parents.add_argument("--password-file")
+    add = sub.add_parser("add", parents=[parents], help="Lägg till kamera i servern")
+    camera_args(add)
+    add.add_argument("--id", required=True)
+    add.add_argument("--disabled", action="store_true")
+    edit = sub.add_parser("edit", parents=[parents], help="Ändra kamera")
+    edit.add_argument("id")
+    camera_args(edit, True)
+    for action in ("start", "stop", "delete"):
+        p = sub.add_parser(action, parents=[parents])
+        p.add_argument("id")
+    ls = sub.add_parser("list", parents=[parents], help="Visa kameror")
+    ls.add_argument("--json", action="store_true")
+    if len(sys.argv) > 1 and sys.argv[1] == "_worker":
+        try:
+            worker(validated(json.load(sys.stdin)))
+        except RuntimeError as exc:
+            emit(state="error", message=str(exc))
+        except Exception:
+            emit(state="error", message="Internt konverteringsfel.")
+        return 1
+    args = parser.parse_args()
+    try:
+        if args.command == "doctor":
+            doctor()
+        elif args.command == "serve":
+            serve(args)
+        elif args.command == "run":
+            foreground(args)
+        elif args.command == "list":
+            cameras = api(args)
+            if args.json:
+                print(json.dumps(cameras, ensure_ascii=False, indent=2))
+            else:
+                for c in cameras:
+                    res = f'{c.get("width")}x{c.get("height")}' if c.get("width") else "–"
+                    print(f'{c["id"]:16} {c["name"]:24} {c["state"]:10} {res:10} {c["message"]}')
+                if not cameras:
+                    print("Inga kameror.")
+        elif args.command == "add":
+            c = camera_from_args(args)
+            c["enabled"] = not args.disabled
+            api(args, "add", id=args.id, camera=c)
+            print("Kamera tillagd.")
+        elif args.command == "edit":
+            api(args, "edit", id=args.id, camera=camera_from_args(args, True))
+            print("Kamera ändrad.")
+        else:
+            api(args, args.command, id=args.id)
+            print("OK.")
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(f"Fel: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
