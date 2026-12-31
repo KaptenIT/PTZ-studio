@@ -61,6 +61,14 @@ class Tests(unittest.TestCase):
                 return json.load(urlopen(req))
             try:
                 self.assertIn(b"PTZ Studio",urlopen(base).read())
+                options=dict(action="access",ips=["127.0.0.1","192.168.2.0/24"],auth=True,user="test",password="private123")
+                def access():
+                    return urlopen(Request(base+"/api/change",json.dumps(options).encode(),{"Content-Type":"application/json","X-Bridge-Request":"1"})).read()
+                access()
+                self.assertNotIn(b"private123",urlopen(base+"/api/network").read())
+                options["ips"]=[]
+                with self.assertRaises(HTTPError): access()
+                self.assertTrue(mgr.network()["access"]["auth"])
                 self.assertTrue(post("add",camera=BASE)["ok"])
                 data=json.load(urlopen(base+"/api/cameras"))
                 self.assertEqual(data[0]["state"],"stopped")

@@ -26,6 +26,14 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div class="buttons"><button id="scan">Uppdatera adresser</button><button class="primary" id="apply">Använd adress</button></div>
 <p class="help" id="netinfo" role="status">Läser serverns nätverkskort…</p>
 </section>
+<details class="panel" style="margin-bottom:20px"><summary style="cursor:pointer;padding:16px 20px;font-weight:650">RTSP-åtkomst · <span id="accessStatus">Läser inställningar…</span></summary>
+<form id="accessForm">
+<div class="checks"><label><input id="auth" type="checkbox"> Kräv inloggning för alla proxyströmmar</label></div>
+<div class="formrow" id="credentials"><div><label for="proxyUser">Proxyanvändare</label><input id="proxyUser" autocomplete="off"></div>
+<div><label for="proxyPass">Nytt lösenord</label><input type="password" id="proxyPass" autocomplete="new-password"></div></div>
+<div><label for="ips">Tillåtna IPv4-adresser och subnät</label><textarea rows="3" id="ips" required spellcheck="false"></textarea>
+<span class="help">En adress per rad, exempelvis 192.168.2.78 eller 192.168.2.0/24. Listan gäller även med inloggning. Andra adresser nekas.</span></div>
+<div><button id="saveAccess" class="primary" disabled>Spara RTSP-åtkomst</button> <span class="help">Ändringar kopplar från befintliga RTSP-klienter. NDI och PTZ fortsätter.</span></div></form></details>
 <div class="notice" role="status" id="notice" hidden></div>
 <div class="layout">
 <section class="panel"><div class="panel-heading"><h2>Kameror och kanaler</h2><button id="refresh" type="button">Uppdatera</button></div><div id="cameras"><div class="empty">Hämtar kameror…</div></div></section>
@@ -44,7 +52,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.2</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.3</footer>
 </main>
 <script>
 "use strict";
@@ -69,7 +77,12 @@ function render(){
    if(c.ptz_error)left.append(el("div","message","Senaste PTZ-fel · "+c.ptz_error))
   }
   if(c.proxy_url){
-   left.append(el("div","details","RTSP · "+c.proxy_state+" · "+(c.relay==="copy"?"Original":"720p25")),el("code","details",c.proxy_url));
+   const count=c.readers==null?"Antal okänt":c.readers+(c.readers===1?" klient":" klienter");
+   left.append(el("div","details","RTSP · "+count+" · "+c.proxy_state+" · "+(c.relay==="copy"?"Original":"720p25")),el("code","details",c.proxy_url));
+   left.append(button("Kopiera RTSP-adress",async()=>{
+    try{await navigator.clipboard.writeText(c.proxy_url);feedback("RTSP-adressen kopierades.")}
+    catch{window.prompt("Kopiera RTSP-adressen",c.proxy_url)}
+   }));
   }
   const parts=[c.transport.toUpperCase()];
   if(c.width&&c.height)parts.push(c.width+" × "+c.height);
@@ -116,6 +129,14 @@ async function network(save=false){
  try{
   if(save)await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"network",bind:$("bind").value})});
   const n=await request("/api/network"),list=$("bind");
+  if($("saveAccess").disabled && !$("accessForm").dataset.loaded){
+   const a=n.access;
+   $("auth").checked=a.auth;$("proxyUser").value=a.user;
+   $("proxyPass").value="";$("proxyPass").placeholder=n.has_password?"Tomt behåller lösenordet":"Ange lösenord";
+   $("ips").value=a.ips.join("\n");
+   $("accessStatus").textContent=(a.auth?"Inloggning på":"Inloggning av")+" · "+a.ips.length+" tillåtna adresser eller nät";
+   $("accessForm").dataset.loaded="yes";$("saveAccess").disabled=false;$("auth").onchange();
+  }
   list.replaceChildren(new Option("Automatiskt · "+n.auto,"auto"));
   for(const [ip,dev] of Object.entries(n.addresses))list.add(new Option(dev+" · "+ip,ip));
   const missing=n.choice!=="auto"&&!n.addresses[n.choice];
@@ -127,6 +148,15 @@ async function network(save=false){
  finally{$("apply").disabled=$("scan").disabled=false}
 }
 $("apply").onclick=()=>network(true);$("scan").onclick=()=>network();
+$("auth").onchange=()=>{$("credentials").hidden=!$("auth").checked;$("credentials").style.display=$("auth").checked?"grid":"none"};
+$("accessForm").onsubmit=async e=>{
+ e.preventDefault();$("saveAccess").disabled=true;
+ try{
+  const data={action:"access",auth:$("auth").checked,user:$("proxyUser").value.trim(),password:$("auth").checked?$("proxyPass").value:"",ips:$("ips").value.trim().split(/[\s,;]+/).filter(Boolean)};
+  await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify(data)});
+  delete $("accessForm").dataset.loaded;$("proxyPass").value="";await network();feedback("RTSP-åtkomsten sparades.");await refresh()
+ }catch(err){feedback(err.message,true);$("saveAccess").disabled=false}
+};
 network();refresh();setInterval(()=>{if(!busy)refresh()},2000);
 </script>
 </body>
