@@ -2,7 +2,7 @@
 """RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
 import argparse
 import control
-import production, tally
+import production, tally, multiview
 import relay
 import base64
 import ctypes
@@ -423,13 +423,31 @@ class Manager:
         self.accessfile=path.with_suffix(".rtsp.json")
         if self.accessfile.exists():
             self.proxy.policy=relay.access(json.loads(self.accessfile.read_text()),{})
-        self.proxy.sync(self.cameras)
+        self.gridfile=path.with_suffix(".grid.json")
+        self.gridcfg=json.loads(self.gridfile.read_text()) if self.gridfile.exists() else multiview.DEFAULT.copy()
+        self.grid=None
+        self.restart_grid()
         self.streams = {}
         for key, config in self.cameras.items():
             if config["ptz"]:
                 self.listeners[key] = control.Listener(config, bind, controller)
             if config["enabled"]:
                 self.streams[key] = Stream(config)
+
+    def restart_grid(self):
+        if self.grid: self.grid.close()
+        self.proxy.multiview=self.gridcfg["rtsp"] and multiview.Image is not None
+        self.proxy.sync(self.cameras)
+        transport="udp" if self.proxy.policy["output"]=="udp" else "tcp"
+        self.grid=multiview.Grid(self.gridcfg,self.cameras,self.monitor,transport)
+
+    def set_grid(self,data):
+        with self.lock:
+            cfg=multiview.validate(data,self.cameras)
+            if cfg!=self.gridcfg:
+                save_config(self.gridfile,cfg)
+                self.gridcfg=cfg
+                self.restart_grid()
 
     def set_access(self,data):
         with self.lock:
@@ -438,7 +456,7 @@ class Manager:
             if policy!=self.proxy.policy:
                 self.proxy.close()
                 self.proxy.policy=policy
-                self.proxy.sync(self.cameras)
+                self.restart_grid()
 
     def network(self):
         with self.lock:
@@ -520,6 +538,8 @@ class Manager:
                 raise ValueError("Okänd åtgärd.")
             if len({c["name"].casefold() for c in new.values()}) != len(new):
                 raise ValueError("NDI-namnet används redan.")
+            if self.gridcfg['ndi'] and any(c['name'].casefold()==multiview.NAME.casefold() for c in new.values()):
+                raise ValueError('NDI-namnet för multivyn är upptaget')
             if new == self.cameras:
                 return
             control.check(new)
@@ -542,7 +562,13 @@ class Manager:
                 raise
             self.cameras = new
             self.tally.sync(new)
-            self.proxy.sync(new)
+            if key in self.gridcfg["slots"] and any((before or {}).get(k)!=(after or {}).get(k) for k in ("url","name","transport","vmix")):
+                if not after:
+                    self.gridcfg["slots"]=["" if k==key else k for k in self.gridcfg["slots"]]
+                    save_config(self.gridfile,self.gridcfg)
+                self.restart_grid()
+            else:
+                self.proxy.sync(new)
             if ptz_change:
                 listener = self.listeners.pop(key, None)
                 if listener:
@@ -556,6 +582,7 @@ class Manager:
         with self.lock:
             for listener in self.listeners.values():
                 listener.w.stop.set()
+            self.grid.close()
             self.tally.close()
             self.monitor.stop.set()
             self.proxy.close()
@@ -610,6 +637,32 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/grid":
+            m=self.server.manager
+            with m.lock:
+                g=m.grid
+                addr=m.bind if m.bind!="0.0.0.0" else relay.local_ip(m.controller)
+                self.reply(200,dict(cfg=m.gridcfg,ready=multiview.Image is not None,status=g.status.copy(),
+                                    rates=g.rates.copy(),url=f"rtsp://{addr}:8554/multiview"))
+        elif self.path.startswith("/multiview.mjpg"):
+            g=self.server.manager.grid
+            if not g.active or not g.c['web']: return self.reply(404,{})
+            self.send_response(200)
+            self.send_header("Content-Type","multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            self.connection.settimeout(3)
+            seq=0
+            try:
+                while not g.stop.is_set():
+                    g.view_until=time.monotonic()+2
+                    pair=g.jpeg
+                    if not pair or pair[0]==seq:
+                        g.stop.wait(.005)
+                        continue
+                    seq,jpeg=pair
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+str(len(jpeg)).encode()+b"\r\n\r\n"+jpeg+b"\r\n")
+            except OSError: pass
         elif self.path == "/api/production":
             m=self.server.manager
             mix=m.tally.mix
@@ -647,6 +700,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action")=="grid":
+                self.server.manager.set_grid(req)
+                return self.reply(200,{"ok":True})
             if req.get("action") in ("mixers","lamp-config","lamp"):
                 m=self.server.manager
                 with m.lock:

@@ -30,6 +30,21 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <main>
 <div class="top"><div><h1>Kameror</h1><p>VISCA IP till Axis · RTSP till NDI® High Bandwidth</p></div></div>
 <div class="summary"><div class="metric"><p>Alla kameror</p><strong id="total">–</strong></div><div class="metric"><p>Skickar NDI</p><strong id="live" style="color:var(--green)">–</strong></div><div class="metric"><p>Ansluter igen</p><strong id="retry" style="color:var(--warn)">–</strong></div></div>
+<details class="panel" style="margin-bottom:18px" id="gridbox">
+<summary style="cursor:pointer;padding:16px"><strong>Multiview · video</strong> <span id="gridbrief" class="help">RTSP / NDI / Webb</span></summary>
+<div style="padding:0 18px"><img id="gridimage" hidden alt="Väntar på video" style="width:100%;background:black;object-fit:contain;aspect-ratio:16/9">
+<div id="gridstats" class="help"></div><code id="gridurl" style="color:var(--accent);overflow-wrap:anywhere"></code>
+<button id="gridfull" hidden>Helskärm</button></div>
+<form id="gridform">
+<div class="checks"><label><input id="gweb" type="checkbox"> Webbvideo</label><label><input id="grtsp" type="checkbox"> RTSP</label><label><input id="gndi" type="checkbox"> NDI</label></div>
+<div class="formrow"><label>Layout<select id="glayout"><option>2x2</option><option>3x3</option><option>4x3</option></select></label>
+<label>Upplösning<select id="gheight"><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select></label>
+<label>Bildfrekvens (fps)<select id="gfps"><option>15</option><option selected>25</option><option>30</option></select></label>
+<label>RTSP (Mbit/s)<select id="gmbps"><option>2</option><option>4</option><option>6</option><option>8</option><option>12</option></select></label></div>
+<div class="formrow" id="gridcams"></div>
+<span class="help">En extra RTSP-anslutning per vald kamera. Stäng av alla tre utgångar och spara för att stoppa multivyn.</span>
+<button id="gridsave" class="primary" disabled>Spara multiview</button><output id="gridmsg"></output>
+</form></details>
 <section class="panel" style="margin-bottom:18px"><div class="panel-heading"><h2>Systemövervakning</h2><span id="vmstate">vMix · Av</span></div>
 <div id="meters">Läser servern…</div>
 <details id="multi"><summary style="cursor:pointer;padding:15px 18px">Multiview · Axis JPEG och vMix-tally</summary>
@@ -84,7 +99,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.7</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.8</footer>
 </main>
 <script>
 "use strict";
@@ -277,7 +292,53 @@ async function telemetry(){
  setTimeout(telemetry,$("multi").open&&!document.hidden?500:2000)
 }
 $("multi").ontoggle=()=>wall("");document.addEventListener("visibilitychange",()=>wall(""));
-telemetry();network();refresh();setInterval(()=>{if(!busy)refresh()},2000);
+let gridReady=false,gridEnabled=false,gridKeys="";
+function gridOptions(slots){
+ const box=$("gridcams"),[cols,rows]=$("glayout").value.split("x").map(Number);
+ box.replaceChildren();
+ for(let i=0;i<cols*rows;i++){
+  const label=el("label",null,"Ruta "+(i+1)),sel=el("select");
+  sel.add(new Option("Svart",""));
+  for(const cam of cams)sel.add(new Option(cam.name,cam.id));
+  sel.value=slots[i]||"";label.append(sel);box.append(label)
+ }
+}
+function chosenSlots(){return Array.from($("gridcams").querySelectorAll("select"),s=>s.value)}
+$("glayout").onchange=()=>gridOptions(chosenSlots());
+function gridView(){
+ const img=$("gridimage"),on=gridEnabled&&$("gridbox").open&&!document.hidden;
+ img.hidden=$("gridfull").hidden=!on;
+ if(!on)img.removeAttribute("src");
+ else if(!img.hasAttribute("src"))img.src="/multiview.mjpg?t="+Date.now()
+}
+$("gridbox").ontoggle=gridView;
+document.addEventListener("visibilitychange",gridView);
+$("gridfull").onclick=()=>$("gridimage").requestFullscreen();
+$("gridimage").onerror=()=>{if($("gridimage").hasAttribute("src")){$("gridimage").removeAttribute("src");setTimeout(gridView,1500)}};
+async function gridStatus(){
+ const m=await request("/api/grid"),c=m.cfg,keys=JSON.stringify(cams.map(x=>[x.id,x.name]));
+ if(!gridReady){
+  for(const k of ["rtsp","ndi","web"])$("g"+k).checked=c[k];
+  for(const k of ["layout","height","fps","mbps"])$("g"+k).value=c[k];
+  gridOptions(c.slots.length?c.slots:cams.map(x=>x.id));gridReady=true;$("gridsave").disabled=false;
+ }else if(keys!==gridKeys)gridOptions(chosenSlots());
+ gridKeys=keys;gridEnabled=m.ready&&c.web;
+ const show=x=>Object.entries(x).map(([k,v])=>k+" "+v+(typeof v==="number"?" fps":"")).join("  ·  ");
+ $("gridbrief").textContent=m.ready?(show(m.status)||"Av · välj kameror och utgångar"):"Installera Pillow enligt MULTIVIEW.md";
+ $("gridstats").textContent=show(m.rates);
+ $("gridurl").textContent=[c.rtsp?m.url:"",c.ndi?"PTZ Studio - Multiview":""].filter(Boolean).join("  /  ");
+ gridView()
+}
+$("gridform").onsubmit=async e=>{
+ e.preventDefault();$("gridsave").disabled=true;
+ const v={action:"grid",layout:$("glayout").value,slots:chosenSlots()};
+ for(const k of ["rtsp","ndi","web"])v[k]=$("g"+k).checked;
+ for(const k of ["height","fps","mbps"])v[k]=Number($("g"+k).value);
+ try{await sendTally(v);$("gridimage").removeAttribute("src");await gridStatus();$("gridmsg").textContent="Multivyn sparad"}
+ catch(err){$("gridmsg").textContent=err.message}finally{$("gridsave").disabled=false}
+};
+refresh().then(gridStatus);setInterval(()=>{if(gridReady)gridStatus().catch(()=>{$("gridbrief").textContent="Ingen kontakt"})},2000);
+telemetry();network();setInterval(()=>{if(!busy)refresh()},2000);
 </script>
 </body>
 </html>
