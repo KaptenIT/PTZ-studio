@@ -1,3 +1,5 @@
+import sys, pathlib
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 import os, socket, struct, subprocess, sys, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from iriz import Axis, Bridge
@@ -25,7 +27,7 @@ class Tests(unittest.TestCase):
             with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as tmp:
                 tmp.bind((host,0))
                 addr=tmp.getsockname()
-            p=subprocess.Popen([sys.executable,'iriz.py','--camera','http://127.0.0.1:'+str(sim.server_port),'--bind',host,'--controller',host,'--port',str(addr[1]),'--timeout','0.4'],env=dict(os.environ,AXIS_PASSWORD='fake'),stdout=subprocess.PIPE)
+            p=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).resolve().parents[1] / 'iriz.py'),'--camera','http://127.0.0.1:'+str(sim.server_port),'--bind',host,'--controller',host,'--port',str(addr[1]),'--timeout','0.4'],env=dict(os.environ,AXIS_PASSWORD='fake'),stdout=subprocess.PIPE)
             try:
                 while True:
                     line=p.stdout.readline()

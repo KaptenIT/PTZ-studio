@@ -1,0 +1,70 @@
+"""One independent VISCA listener per enabled PTZ slot."""
+from ipaddress import IPv4Address
+from types import SimpleNamespace
+from urllib.parse import urlsplit, unquote
+import threading
+import iriz
+
+def address(value):
+    return str(IPv4Address(value))
+
+def credentials(cfg):
+    url = urlsplit(cfg['url'])
+    if not url.username or not url.password:
+        raise ValueError('PTZ kräver användare och lösenord i RTSP-adressen.')
+    try:
+        ip = address(url.hostname)
+    except ValueError:
+        raise ValueError('PTZ kräver kamerans IPv4-adress.')
+    return ip, unquote(url.username), unquote(url.password)
+
+def check(cameras):
+    slots, hosts = set(), set()
+    for cfg in cameras.values():
+        slot = cfg['ptz']
+        if not slot:
+            continue
+        ip = credentials(cfg)[0]
+        if slot in slots or ip in hosts:
+            raise ValueError('Välj en ledig IRIZ-kanal och en unik kameraadress.')
+        slots.add(slot)
+        hosts.add(ip)
+
+def signature(cfg):
+    return (cfg['ptz'], credentials(cfg)) if cfg and cfg['ptz'] else None
+
+class Listener:
+    def __init__(self, cfg, bind, controller):
+        self.ip, self.user, self.password = credentials(cfg)
+        self.w = SimpleNamespace(bind=bind, controller=controller, port=52380+cfg['ptz'],
+                                 stop=threading.Event(), last='', status='Startar', error='')
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        w = self.w
+        while not w.stop.is_set():
+            bridge = None
+            try:
+                w.status = 'Ansluter'
+                camera = iriz.Axis('http://'+self.ip, self.user, self.password, None)
+                if 'pan' not in camera.ptz(query='position'):
+                    raise ValueError('VAPIX PTZ saknas')
+                try:
+                    camera.limits = camera.ptz(query='limits')
+                except Exception:
+                    camera.limits = {}
+                bridge = iriz.Bridge(camera, 2)
+                w.error = ''
+                iriz.serve(w, bridge)
+            except Exception as exc:
+                w.status = 'Nytt försök om 15 s'
+                w.error = str(exc)[:120]
+            finally:
+                if bridge:
+                    bridge.check(True)
+            w.stop.wait(15)
+
+    def stop(self):
+        self.w.stop.set()
+        self.thread.join()
