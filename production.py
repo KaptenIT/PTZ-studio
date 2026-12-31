@@ -1,5 +1,5 @@
 """Linux host telemetry, vMix TCP tally and Axis JPEG previews."""
-import socket, threading, time, re
+import os, socket, threading, time, re
 from pathlib import Path
 import control, iriz
 
@@ -18,6 +18,8 @@ class Monitor:
     def __init__(self):
         self.lock=threading.Lock()
         self.prev=None
+        self.usage=()
+        self.costs=[]
         self.latest={}
         self.host=''
         self.states=''
@@ -60,6 +62,47 @@ class Monitor:
                     self.inputs=[]
                     self.message='Ingen kontakt med vMix på TCP 8099'
                     self.stop.wait(2)
+
+    def performance(self,m):
+        with self.lock:
+            now=time.monotonic()
+            if self.usage and now-self.usage[0]<1: return self.costs
+            grid=m.grid
+            jobs={os.getpid():'PTZ Studio · webb, styrning och bildmix'}
+            jobs.update(grid.jobs.copy())
+            for key,stream in m.streams.copy().items():
+                pid=getattr(stream,'pid',None)
+                if not pid: continue
+                jobs[pid]='NDI · '+key
+                try:
+                    for child in Path(f'/proc/{pid}/task/{pid}/children').read_text().split():
+                        jobs[int(child)]=jobs[pid]
+                except OSError: pass
+            proxy=m.proxy
+            if proxy.pid and proxy.child: jobs[proxy.pid]='MediaMTX · distribution'
+            folder=proxy.temp
+            if folder:
+                for route in list(proxy.inputs):
+                    try:
+                        pid=int((Path(folder.name)/(route+'.pid')).read_text())
+                        if Path(f'/proc/{pid}/comm').read_text().strip()=='ffmpeg':
+                            jobs[pid]='IRIZ · '+route
+                    except (OSError,ValueError): pass
+            then,old=self.usage or (now,{})
+            current={}
+            cpu={}
+            for pid,label in jobs.items():
+                try:
+                    fields=Path(f'/proc/{pid}/stat').read_text().rsplit(')',1)[1].split()
+                    key=pid,fields[19]
+                    ticks=int(fields[11])+int(fields[12])
+                except (OSError,IndexError,ValueError): continue
+                current[key]=ticks
+                if key in old:
+                    cpu[label]=cpu.get(label,0)+(ticks-old[key])/os.sysconf('SC_CLK_TCK')/(now-then)*100
+            self.usage=now,current
+            self.costs=sorted([[label,round(value,1)] for label,value in cpu.items()],key=lambda row:-row[1])
+            return self.costs
 
     def sample(self):
         with self.lock:

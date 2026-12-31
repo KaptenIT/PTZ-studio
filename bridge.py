@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """RTSP-to-NDI camera bridge. Python 3.9+, FFmpeg and official NDI SDK."""
-import argparse
+import argparse, socket, struct
 import control
 import production, tally, multiview
 import relay
@@ -66,13 +66,16 @@ def validated(data):
     mode = data.get("relay", "off")
     if mode not in ("off","copy",*relay.PROFILES) or (mode!="off" and not slot):
         raise ValueError("Välj en IRIZ-kanal för RTSP-proxyn.")
+    substream=data.get("substream","") if mode!="off" else ""
+    if not isinstance(substream,str): raise ValueError("Ogiltig delström")
+    relay.proxy_source(url,substream)
     step=data.get("focus_step",0)
     if type(step)!=int or step not in (0,10,40,100,-10,-40,-100):
         raise ValueError("Ogiltigt fokussteg")
     vmix=data.get("vmix",0)
     if type(vmix)!=int or not 0<=vmix<=1000:
         raise ValueError("Ogiltigt vMix-ingångsnummer")
-    return dict(vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+    return dict(substream=substream,vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
                 fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
 
 
@@ -220,7 +223,51 @@ def emit(**data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
 
-def worker(config):
+class FrameTap:
+    """One local reader, bounded to one pending frame. Never wait on NDI's thread."""
+    def __init__(self,path,w,h,rate=25):
+        self.rate=float(rate)
+        self.target=25
+        self.credit=0
+        self.ready=threading.Event()
+        self.pending=None
+        self.active=False
+        self.server=socket.socket(socket.AF_UNIX)
+        self.server.bind(path)
+        self.server.listen(1)
+        threading.Thread(target=self.send,args=(w,h),daemon=True).start()
+
+    def offer(self,buf):
+        if not self.active: return
+        self.credit+=min(self.rate,self.target)
+        if self.credit<self.rate: return
+        self.credit-=self.rate
+        if not self.ready.is_set():
+            self.pending=bytes(buf)
+            self.ready.set()
+
+    def send(self,w,h):
+        while True:
+            try: conn,_=self.server.accept()
+            except OSError: return
+            with conn:
+                try:
+                    conn.settimeout(2)
+                    request=conn.recv(1)
+                    if not request or request[0] not in (15,25,30): continue
+                    self.target=request[0]
+                    self.credit=0
+                    conn.sendall(struct.pack('!II',w,h))
+                    self.ready.clear()
+                    self.active=True
+                    while self.ready.wait(3):
+                        frame=self.pending
+                        self.ready.clear()
+                        conn.sendall(frame)
+                except OSError: pass
+                finally: self.active=False
+
+def worker(config,tap_path=None):
     emit(state="connecting", message="Ansluter till RTSP…")
     w, h, rate, audio = probe(config)
     ndi = NDI()
@@ -258,6 +305,10 @@ def worker(config):
         if audio:
             audio_thread = threading.Thread(target=send_audio, daemon=True)
             audio_thread.start()
+        tap=None
+        if tap_path:
+            try: tap=FrameTap(tap_path,w,h,rate)
+            except OSError: pass
         buf = bytearray(w * h * 2)
         cbuf = (ctypes.c_ubyte * len(buf)).from_buffer(buf)
         total = count = 0
@@ -267,6 +318,7 @@ def worker(config):
                 raise RuntimeError("Ljudströmmen kunde inte skickas.")
             if not ndi.lib.bridge_video(sender, cbuf, w, h, rate.numerator, rate.denominator):
                 raise RuntimeError("Videobilden kunde inte skickas till NDI.")
+            if tap: tap.offer(buf)
             total += 1
             count += 1
             now = time.monotonic()
@@ -319,6 +371,8 @@ def kill_group(proc):
 
 class Stream:
     def __init__(self, config):
+        self.pid=None
+        self.tap_path=None
         self.config = config
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
@@ -347,11 +401,15 @@ class Stream:
                      retries=retries, actual_fps=None, width=None, height=None, audio=None, frames=0)
             last = time.monotonic()
             live_since = None
+            directory=None
             reason = "Anslutningen avbröts."
             try:
-                proc = sp.Popen([sys.executable, str(ROOT / "bridge.py"), "_worker"],
+                directory=tempfile.TemporaryDirectory(prefix="ptz-",dir="/tmp")
+                self.tap_path=directory.name+"/video"
+                proc = sp.Popen([sys.executable, str(ROOT / "bridge.py"), "_worker", self.tap_path],
                                 stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL,
                                 start_new_session=True, bufsize=0)
+                self.pid=proc.pid
                 proc.stdin.write(json.dumps(self.config).encode())
                 proc.stdin.close()
                 with selectors.DefaultSelector() as sel:
@@ -391,6 +449,9 @@ class Stream:
                         proc.stdout.close()
                     if proc.stdin and not proc.stdin.closed:
                         proc.stdin.close()
+            self.pid=None
+            self.tap_path=None
+            if directory: directory.cleanup()
             if self.stop_event.is_set():
                 break
             if live_since is not None and time.monotonic() - live_since > 20:
@@ -426,8 +487,9 @@ class Manager:
         self.gridfile=path.with_suffix(".grid.json")
         self.gridcfg=json.loads(self.gridfile.read_text()) if self.gridfile.exists() else multiview.DEFAULT.copy()
         self.grid=None
-        self.restart_grid()
         self.streams = {}
+        self.monitor.streams=self.streams
+        self.restart_grid()
         for key, config in self.cameras.items():
             if config["ptz"]:
                 self.listeners[key] = control.Listener(config, bind, controller)
@@ -500,6 +562,9 @@ class Manager:
                     counts=self.proxy.counts
                     route='cam'+str(cfg['ptz'])
                     safe['sessions']=self.proxy.sessions.get(route,[]) if counts is not None else []
+                    progress=self.proxy.progress.get(route)
+                    if progress and time.monotonic()-progress[0]<4:
+                        safe['proxy_fps'],safe['proxy_speed']=progress[2:]
                     safe['last_session']=self.proxy.history.get(route)
                     safe['readers']=counts.get('cam'+str(cfg['ptz']),0) if counts is not None else None
                     safe.update(proxy_url=f"rtsp://{host}:8554/cam{cfg['ptz']}", proxy_state=self.proxy.state)
@@ -547,7 +612,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k not in ("ptz","relay","focus_step","vmix")} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay","substream","focus_step","vmix")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -667,20 +732,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/production":
             m=self.server.manager
             mix=m.tally.mix
-            self.reply(200,dict(**m.monitor.sample(),mix={k:v for k,v in mix.config.items() if k!='password'},connections=mix.status,
+            self.reply(200,dict(**m.monitor.sample(),costs=m.monitor.performance(m),timings=m.grid.timings.copy(),budget=round(1000/m.grid.c["fps"],1),mix={k:v for k,v in mix.config.items() if k!='password'},connections=mix.status,
                 catalog=dict(mix.catalog,vmix=m.monitor.inputs),
                 frames={k:m.tally.frame(k,r) for k,r in list(m.cameras.items())}))
-        elif self.path.startswith("/preview/"):
-            m=self.server.manager
-            with m.lock:
-                cfg=m.cameras.get(self.path.split("?")[0][9:])
-            if not cfg or not cfg["ptz"]:
-                return self.reply(404,{})
-            try:
-                data=production.snapshot(cfg)
-            except Exception:
-                return self.reply(502,{})
-            self.reply(200,data,"image/jpeg")
         elif self.path == "/api/network":
             self.reply(200, self.server.manager.network())
         elif self.path == "/api/cameras":
@@ -721,6 +775,17 @@ class Handler(BaseHTTPRequestHandler):
                     lamp.status=tally.error(exc)
                     return self.reply(502,{"error":lamp.status})
                 return self.reply(200,{"ok":True})
+            if req.get("action")=="camera-control":
+                manager=self.server.manager
+                with manager.lock:
+                    cfg=manager.cameras[req["id"]]
+                    if not cfg["ptz"] or req.get("ip")!=control.credentials(cfg)[0]:
+                        raise ValueError("Kontrollera Axis-kanalen")
+                try: result=control.camera_command(cfg,req)
+                except Exception:
+                    message="WDR saknas eller kunde inte bekräftas via ONVIF" if req.get("cmd") in ("wdr","ON","OFF") else "Kontrollera kamerans gränser, preset och behörigheter"
+                    return self.reply(502,{"error":message})
+                return self.reply(200,result)
             if req.get("action") == "focus-status":
                 manager=self.server.manager
                 with manager.lock:
@@ -895,7 +960,7 @@ def main():
     ls.add_argument("--json", action="store_true")
     if len(sys.argv) > 1 and sys.argv[1] == "_worker":
         try:
-            worker(validated(json.load(sys.stdin)))
+            worker(validated(json.load(sys.stdin)),sys.argv[2] if len(sys.argv)>2 else None)
         except RuntimeError as exc:
             emit(state="error", message=str(exc))
         except Exception:

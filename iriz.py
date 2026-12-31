@@ -96,6 +96,16 @@ class Axis:
         {content}</i:{op}></s:Body></s:Envelope>"""
         return self.request_xml(xml,op)
 
+    def wdr(self,mode=None):
+        group='WideDynamicRange'
+        if mode is not None:
+            require(mode in ('ON','OFF'))
+            self.write(group,mode)
+        actual=self.settings().findtext(group+'/Mode')
+        require(actual in ('ON','OFF'),'Kameran rapporterar inget WDR-läge')
+        require(mode is None or actual==mode,'Kameran bekräftade inte WDR')
+        return actual
+
     def image_params(self):
         data=self.call('/axis-cgi/param.cgi?action=list&group=ImageSource.I0.Sensor')
         for line in data.splitlines():
@@ -206,10 +216,15 @@ class Bridge:
                 return bytes.fromhex('00010001010002')
             if (cat,op)==(4,0):
                 return b'\x02'
+            if (cat,op)==(6,0x11) and not p:
+                return bytes([24,20])
             if (cat,op)==(6,0x12):
                 pos=c.ptz(query='position')
                 return digits(float(pos['pan'])*16)+digits(float(pos['tilt'])*16)
             require(cat==4)
+            if op==0x3d:
+                require(not p)
+                return bytes([2 if c.wdr()=='ON' else 3])
             if op in (0x47,0x48):
                 return c.lens('Zoom' if op==0x47 else 'Focus')
             if op in (0x38,0x33):
@@ -262,6 +277,12 @@ class Bridge:
             if op==8 and speed and 'continuousfocusmove' not in self.running:
                 c.ptz(autofocus='off')
             self.drive('continuouszoommove' if op==7 else 'continuousfocusmove',speed)
+        elif op==0x47 and len(p)==8:
+            zoom,focus=number(p[:4]),number(p[4:])
+            self.stop_focus()
+            c.ptz(autofocus='off')
+            c.lens('Zoom',zoom)
+            c.lens('Focus',focus)
         elif op in (0x47,0x48):
             n=number(p)
             if op==0x48:
@@ -281,6 +302,9 @@ class Bridge:
             c.ptz(autofocus='on')
             time.sleep(.45)
             c.ptz(autofocus='off')
+        elif op==0x3d:
+            require(p in (bytes([2]),bytes([3])))
+            c.wdr('ON' if p[0]==2 else 'OFF')
         elif op==0x33:
             c.ptz(backlight={2:'on',3:'off'}[p[0]])
         elif op==0x3f:

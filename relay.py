@@ -3,6 +3,7 @@ import json, os, platform, shutil, socket, subprocess, sys, tempfile, threading,
 from pathlib import Path
 
 import ipaddress, secrets, base64, re
+from urllib.parse import urlsplit, parse_qsl, urlencode
 from urllib.request import build_opener, ProxyHandler, Request
 
 def access(data, previous):
@@ -36,13 +37,28 @@ def local_ip(controller):
     except OSError:
         return '0.0.0.0'
 
-PROFILES={'720p':(1280,720,25,'2M','3.1'), 'safe':(640,360,25,'1M','3.0'),
+PROFILES={'fast720':(1280,720,25,'2M','3.1'),'fast360':(640,360,25,'1M','3.0'),'720p':(1280,720,25,'2M','3.1'), 'safe':(640,360,25,'1M','3.0'),
           'low':(640,360,15,'512k','3.0'), 'legacy':(640,480,25,'1M','3.0')}
+
+def proxy_source(url,size):
+    if not size: return url
+    u=urlsplit(url)
+    if size not in ('640x360','1280x720') or u.path!='/axis-media/media.amp':
+        raise ValueError('Axis-delström kräver /axis-media/media.amp')
+    query=dict(parse_qsl(u.query,keep_blank_values=True))
+    query.pop('streamprofile',None)
+    query.update(resolution=size,videocodec='h264',fps='25',audio='0')
+    return u._replace(query=urlencode(query)).geturl()
 
 def publish(folder, name):
     cfg = json.loads((Path(folder)/'inputs.json').read_text())[name]
     args = ['ffmpeg','-nostdin','-loglevel','error','-rtsp_transport',cfg['transport'],
             '-timeout','8000000','-i',cfg['url'],'-map','0:v:0','-an']
+    fast=cfg['relay'] in ('fast720','fast360')
+    if fast:
+        opts=['-flags','low_delay','-threads','1','-analyzeduration','180000','-probesize','131072']
+        if cfg['transport']=='udp': opts+=['-max_delay','40000','-reorder_queue_size','8']
+        args[args.index('-i'):args.index('-i')]=opts
     if cfg['relay']=='copy':
         args += ['-c:v','copy']
     else:
@@ -51,11 +67,27 @@ def publish(folder, name):
                  '-c:v','libx264','-preset','veryfast','-tune','zerolatency','-profile:v','baseline',
                  '-level:v',level,'-g',str((fps+1)//2),'-sc_threshold','0','-bf','0','-refs','1',
                  '-x264-params','repeat-headers=1:aud=1','-b:v',rate,'-maxrate',rate,'-bufsize',rate]
+    if fast:
+        for option,value in [('-preset','ultrafast'),('-g','6'),('-bufsize','400k' if h==720 else '200k')]:
+            args[args.index(option)+1]=value
+        args+=['-flush_packets','1','-muxdelay','0']
+    if fast:
+        args[1:1]=['-filter_threads','1']
+        args+=['-threads:v','1']
     args += ['-f','rtsp','-rtsp_transport',cfg['publisher'],'rtsp://127.0.0.1:8554/'+name]
+    (Path(folder)/(name+'.pid')).write_text(str(os.getpid()))
+    try:
+        fd=os.open(Path(folder)/(name+'.fifo'),os.O_WRONLY|os.O_NONBLOCK)
+        os.set_inheritable(fd,True)
+        args[1:1]=['-progress',f'pipe:{fd}','-stats_period','1']
+    except OSError: pass
     os.execvp(args[0],args)
 
 class Relay:
     def __init__(self, controller):
+        self.progress={}
+        self.pipes={}
+        self.pid=None
         self.multiview=False
         self.controller=controller
         self.policy=dict(output='auto',auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
@@ -80,6 +112,9 @@ class Relay:
     def sync(self, cameras):
         inputs={'cam'+str(c['ptz']):{k:c[k] for k in ('url','transport','relay')}
                 for c in cameras.values() if c['relay']!='off'}
+        for c in cameras.values():
+            if c['relay']!='off':
+                inputs['cam'+str(c['ptz'])]['url']=proxy_source(c['url'],c.get('substream'))
         if self.multiview: inputs["multiview"]={}
         for cfg in inputs.values():
             cfg['publisher']='udp' if self.policy['output']=='udp' else 'tcp'
@@ -94,6 +129,11 @@ class Relay:
         for key,row in inputs.items():
             if row!=self.inputs.get(key):
                 self.rev[key]=self.rev.get(key,0)+1
+        for name in inputs:
+            if name!='multiview' and name not in self.pipes:
+                path=Path(self.temp.name)/(name+'.fifo')
+                os.mkfifo(path,0o600)
+                self.pipes[name]=os.open(path,os.O_RDWR|os.O_NONBLOCK)
         self.write('inputs.json',inputs)
         a=self.policy
         users=[dict(user='any',ips=['127.0.0.1'],permissions=[dict(action='publish')]),
@@ -116,6 +156,14 @@ class Relay:
             self.stop.clear()
             self.child=threading.Thread(target=self.monitor,daemon=True)
             self.child.start()
+
+    def read_progress(self):
+        for name,fd in self.pipes.copy().items():
+            try:
+                raw=os.read(fd,65536).decode('ascii','ignore')
+                fields=dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
+                self.progress[name]=(time.monotonic(),int(fields['frame']),float(fields['fps']),fields['speed'].strip())
+            except (OSError,ValueError,KeyError): pass
 
     def read_counts(self):
         cred=base64.b64encode(('studio-api:'+self.token).encode()).decode()
@@ -147,8 +195,10 @@ class Relay:
             try:
                 with subprocess.Popen([binary,str(Path(self.temp.name)/'server.yml')],cwd=ROOT,
                        env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
+                    self.pid=proc.pid
                     while not self.stop.wait(.25) and proc.poll() is None:
                         self.state='Server igång'
+                        self.read_progress()
                         self.read_counts()
                     if self.stop.is_set():
                         if proc.poll() is None:
@@ -169,6 +219,9 @@ class Relay:
         if self.child:
             self.child.join()
             self.child=None
+        for fd in self.pipes.values(): os.close(fd)
+        self.pipes.clear()
+        self.progress.clear()
         if self.temp:
             self.temp.cleanup()
             self.temp=None
