@@ -1,5 +1,6 @@
-# PTZ Studio 4.0 för Linux
+# PTZ Studio 4.1 för Linux
 
+Läs även NYTT-4.1.md för att välja SDI-profil och öppna den klassiska vyn.
 Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
     bash install.sh
@@ -20,7 +21,7 @@ Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tid
 
 ## Multiview och vMix
 
-Öppna Systemövervakning och fyll i vMix-datorns IPv4-adress. TCP 8099 ska kunna nås från servern. Töm fältet för att koppla från. Välj Ändra på varje kamera och ange vMix-ingångens nummer. Kontrollera numren om du ändrar ordningen i vMix. Rött är Program och grönt Preview. Okänd betyder att tally saknas. Prova först i en testproduktion. Ingen styrning skickas till vMix.
+Öppna Bildmixrar och fyll i vMix-datorns IPv4-adress. TCP 8099 ska kunna nås från servern. Töm fältet för att koppla från. Välj Ändra på varje kamera och ange vMix-ingångens nummer. Kontrollera numren om du ändrar ordningen i vMix. Rött är Program och grönt Preview. Okänd betyder att tally saknas. Prova först i en testproduktion. Ingen styrning skickas till vMix.
 
 Äldre Axis JPEG har ersatts av Multiview · RTSP. Alla kameror kan visas med PTZ av. Se MULTIVIEW.md och DRIFT.md.
 

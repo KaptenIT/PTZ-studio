@@ -1,4 +1,4 @@
-# PTZ Studio 4.0
+# PTZ Studio 4.1
 
 ## Multiview
 
@@ -10,7 +10,7 @@ En aktiv NDI-källa kan dela sin avkodade video med multivyn via en lokal Unix-s
 
 Välj Ändra → RTSP-proxy till IRIZ → Snabb 360p eller Snabb 720p. Spara och anslut kontrollern på nytt till samma adress. Byt profil utanför sändning eftersom anslutningen kan brytas. Båda använder H.264 Baseline, 25 fps, kortare intervall mellan nyckelbilder, liten kodarbuffert, snabbare kodning och direkt utmatning. Det kan ge sämre detaljåtergivning. Störningar på UDP kan ge bildfel. Börja med TCP och återgå till IRIZ Safe om videon är instabil. En 360p-profil minskar utgående upplösning men avkodar fortfarande hela insignalen. En lägre upplösning eller bildtakt i själva kameran kan därför hjälpa mer. Ändras den sparade RTSP-adressen påverkar det även NDI.
 
-Under Systemövervakning → Prestanda per funktion visas processernas CPU i procent av en kärna. IRIZ visas när proxyn används. Bildmix, JPEG-kodning och skrivtid till utgångar mäts i ms per bild som glidande medelvärden. Skrivtiden inkluderar eventuell väntan på FFmpeg. Vid 25 fps finns 40 ms per bild. Parallella tider ska inte summeras. IRIZ-kortets FFmpeg-värden visar genomsnittlig utgående bildtakt och mediehastighet sedan start. Varaktigt under 1× kan tyda på att bearbetningen halkar efter. 1× utesluter inte buffrad fördröjning.
+Under Prestanda → Prestanda per funktion visas processernas CPU i procent av en kärna. IRIZ visas när proxyn används. Bildmix, JPEG-kodning och skrivtid till utgångar mäts i ms per bild som glidande medelvärden. Skrivtiden inkluderar eventuell väntan på FFmpeg. Vid 25 fps finns 40 ms per bild. Parallella tider ska inte summeras. IRIZ-kortets FFmpeg-värden visar genomsnittlig utgående bildtakt och mediehastighet sedan start. Varaktigt under 1× kan tyda på att bearbetningen halkar efter. 1× utesluter inte buffrad fördröjning.
 
 För att mäta hela fördröjningen, rikta kameran mot ett stoppur med millisekunder och fotografera stoppuret och IRIZ-skärmen i samma bild. Jämför tiderna flera gånger med samma källa och olika profiler. Stäng av multivyn med snabbknappen eller välj bort enskilda utgångar. NDI kan stoppas på varje kamerakort.
 
@@ -26,6 +26,6 @@ WDR använder VISCA 04 3D med 02 för på och 03 för av samt frågan 09 04 3D. 
 
 Testa först Spara CPU i Multiview. Det begär H.264 i 640×360 med 25 fps för Axis-adresser med sökvägen /axis-media/media.amp. För övriga adresser används ordinarie källa. Kameran måste stödja upplösningen. Aktiv delning från en NDI-arbetare har företräde. För 50 fps-källor väljer multivyn bilder före skalningen för att minska CPU-belastningen.
 
-Under Ändra kan Källa för IRIZ-proxyn separat begära 360p25 eller 720p25 från Axis. Båda valen för delström ersätter streamprofile och inställningar för videoformat, upplösning, ljud och fps i den aktuella förfrågan. Kamerans sparade profil och huvudströmmen för NDI ändras inte. Välj Vidarebefordra utan omkodning om IRIZ accepterar kamerans egen H.264-profil. Om bilden blir svart, behåll delströmmen och välj Snabb 360p för omkodning till Baseline.
+Under Ändra → IRIZ och multiview kan Källa för IRIZ-proxyn separat begära 360p25 eller 720p25 från Axis. Båda valen för delström ersätter streamprofile och inställningar för videoformat, upplösning, ljud och fps i den aktuella förfrågan. Kamerans sparade profil och huvudströmmen för NDI ändras inte. Välj Vidarebefordra utan omkodning om IRIZ accepterar kamerans egen H.264-profil. Om bilden blir svart, behåll delströmmen och välj Snabb 360p för omkodning till Baseline.
 
 Spara CPU växlar även multivyns RTSP-kodare till x264 ultrafast. Det minskar beräkningsarbetet men kan ge sämre bildkvalitet vid samma bithastighet. Vid enbart webbvideo eller NDI påverkas ingen RTSP-kodare.

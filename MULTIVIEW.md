@@ -1,4 +1,4 @@
-# PTZ Studio 4.0 • Multiview 25 fps
+# PTZ Studio 4.1 • Multiview 25 fps
 
 Kör `bash install.sh` enligt START.md.
 
