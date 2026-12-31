@@ -1,7 +1,7 @@
 """Shared, clocked mosaic. Independent latest-frame inputs and outputs."""
 import ctypes, io, json, os, subprocess as sp, sys, threading, time
 from pathlib import Path
-sys.path.append(str(Path.home()/'.local/share/ptz-studio-mix'))
+sys.path.insert(0,str(Path.home()/'.local/share/ptz-studio-mix'))
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:

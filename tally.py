@@ -8,7 +8,7 @@ from iriz import Axis, require
 
 DEFAULT=dict(source='disabled',user='',password='',delay=150,invert=False,scene='',input=1,kind='scene',visual=False,number=0)
 MIX=dict(obs='',port=4455,password='',atem='')
-sys.path.append(str(Path.home()/'.local/share/ptz-studio-mix'))
+sys.path.insert(0,str(Path.home()/'.local/share/ptz-studio-mix'))
 logging.getLogger('obsws_python').disabled=True
 
 def obs_snapshot(client,inputs):

@@ -1,13 +1,22 @@
-# PTZ Studio 3.9
+# PTZ Studio 3.9.1 för Linux
 
-Från 3.8.1 kör du i den nya uppackade katalogen som samma användare som tidigare
+Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
-    bash update.sh
-    systemctl --user restart ptz-studio
+    bash install.sh
 
-Ladda om webbpanelen. Se TALLY.md och MULTIVIEW.md för mixerval och layouter.
+Skriptet installerar saknade paket med sudo via apt eller pacman på Debian, Ubuntu, Manjaro och Arch. Det kontrollerar Python 3.10+, pip, FFmpeg, FFprobe, DejaVu, Pillow samt OBS- och ATEM-stöd. Internet behövs för hämtning. Pythonpaketen installeras vid behov i ~/.local/share/ptz-studio-mix. Medföljande MediaMTX är för x86-64.
 
-Se MULTIVIEW.md för installation av den nya videomultivyn och dess utgångar.
+Befintliga kameror, tallyval och tjänstefiler bevaras. En aktiv användartjänst startas om med ett kort avbrott. Vid nyinstallation startas tjänsten om en systemd-användarsession finns. Autostart vid inloggning är valfri. Aktivera den med `systemctl --user enable ptz-studio`. En tidigare stoppad tjänst förblir stoppad. Utan systemd startar du manuellt med `~/.local/bin/ptz-studio serve`. Starta om manuella processer efter uppdatering.
+
+Öppna http://127.0.0.1:8080 eller din tidigare adress.
+
+## NDI
+
+En befintlig NDI-brygga återanvänds och testas. Behåll din tidigare SDK-katalog. Vid första installationen med NDI behöver du hämta [officiellt NDI Linux SDK](https://ndi.video/for-developers/ndi-sdk/download/), godkänna licensen och packa upp SDK:t. Skriptet hittar bland annat `~/NDI SDK for Linux` eller mappen `NDI-SDK` bredvid install.sh. För andra platser anger du sökvägen direkt vid installationen.
+
+    bash install.sh "/sökväg/till/NDI SDK for Linux"
+
+Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tidigare brygga finns fungerar installationen utan NDI. Avmarkera då NDI för kameror och multiview. Du kan köra samma skript med SDK senare.
 
 ## Multiview och vMix
 
