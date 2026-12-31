@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""IRIZ PTC-TN -> Axis V5915. Python 3.9+, standardbibliotek."""
+import argparse, getpass, os, signal, socket, struct, time
+import urllib.request as web
+from urllib.parse import urlencode
+import xml.etree.ElementTree as ET
+
+def require(test, why="Kommandot stöds inte"):
+    if not test:
+        raise ValueError(why)
+
+def clamp(x, low, high):
+    return min(high, max(low, x))
+
+def digits(x, n=4):
+    return bytes((round(x) >> (4*i)) & 15 for i in reversed(range(n)))
+
+def number(b):
+    require(len(b)==4 and max(b)<16)
+    return int.from_bytes(bytes([16*b[0]+b[1],16*b[2]+b[3]]),'big')
+
+fields = {
+    0x0a: ('Exposure/ExposureTime',21),
+    0x0b: ('Exposure/Iris',17),
+    0x0c: ('Exposure/Gain',15),
+    0x03: ('WhiteBalance/CrGain',255),
+    0x04: ('WhiteBalance/CbGain',255),
+    0x02: ('Sharpness',15),
+    0x0d: ('Brightness',31),
+}
+class Axis:
+    def __init__(self, base, user, password, source):
+        self.base, self.source = base, source
+        mgr=web.HTTPPasswordMgrWithDefaultRealm()
+        mgr.add_password(None,base,user,password)
+        self.http=web.build_opener(web.ProxyHandler({}),web.HTTPDigestAuthHandler(mgr))
+        self.options=None
+        self.limits={}
+
+    def call(self,path,body=None):
+        req=web.Request(self.base+path,body,{'Content-Type':'application/soap+xml; charset=utf-8'} if body else {})
+        with self.http.open(req,timeout=1.5) as res:
+            return res.read().decode('utf8','replace')
+
+    def ptz(self,**params):
+        print('VAPIX',params,flush=True)
+        s=self.call('/axis-cgi/com/ptz.cgi?'+urlencode(params)).strip()
+        require(not s.lower().startswith(('error','<','invalid')),s[:150])
+        return dict(line.split('=',1) for line in s.splitlines() if '=' in line)
+
+    def soap(self,op,content=''):
+        xml=f"""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+        xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:i="http://www.onvif.org/ver20/imaging/wsdl">
+        <s:Body><i:{op}><i:VideoSourceToken>{self.source}</i:VideoSourceToken>
+        {content}</i:{op}></s:Body></s:Envelope>"""
+        root=ET.fromstring(self.call('/onvif/services',xml.encode()))
+        for el in root.iter():
+            el.tag=el.tag.split('}')[-1]
+        answer=root.find('.//'+op+'Response')
+        require(answer is not None,root.findtext('.//Reason/Text','Ogiltigt SOAP-svar'))
+        return answer
+
+    def opts(self):
+        if self.options is None:
+            self.options=self.soap('GetOptions').find('ImagingOptions')
+        require(self.options is not None,'Inga ImagingOptions')
+        return self.options
+
+    def settings(self):
+        return self.soap('GetImagingSettings').find('ImagingSettings')
+
+    def write(self,group,mode='',key='',value=None):
+        inner=f'<tt:Mode>{mode}</tt:Mode>' if mode else ''
+        if key:
+            inner+=f'<tt:{key}>{value:g}</tt:{key}>'
+        elif value is not None:
+            inner=f'{value:g}'
+        if mode:
+            require(mode in [e.text for e in self.opts().findall(group+'/Mode')],group+' '+mode+' saknas')
+        print('ONVIF',group,inner,flush=True)
+        self.soap('SetImagingSettings',f'<i:ImagingSettings><tt:{group}>{inner}</tt:{group}></i:ImagingSettings><i:ForcePersistence>false</i:ForcePersistence>')
+
+    def image(self,k,action=None):
+        path,steps=fields[k]
+        node=self.opts().find(path)
+        require(node is not None,'Kameran annonserar inte '+path)
+        lo,hi=float(node.findtext('Min')),float(node.findtext('Max'))
+        require(hi>lo,'Låst intervall '+path)
+        # Exponeringstid i mikrosekunder. Högre VISCA-index ger kortare tid.
+        if k==10:
+            scale=[1e6/h for h in (1,2,3,6,12,25,50,75,100,120,150,215,300,425,600,1000,1250,1750,2500,3500,6000,10000)]
+            scale=sorted(set(clamp(t,lo,hi) for t in scale),reverse=True)
+        else:
+            scale=[lo+(hi-lo)*i/steps for i in range(steps+1)]
+        if action is None or action in ('+','-'):
+            cur=self.settings().findtext(path)
+            require(cur is not None,'Välj manuellt läge först för '+path)
+            idx=min(range(len(scale)),key=lambda i:abs(scale[i]-float(cur)))
+            if action is None:
+                return digits(idx)
+            idx+=1 if action=='+' else -1
+        else:
+            idx=len(scale)//2 if action=='reset' else action
+        value=scale[clamp(idx,0,len(scale)-1)]
+        if '/' in path:
+            group,key=path.split('/')
+            self.write(group,'MANUAL',key,value)
+        else:
+            self.write(path,value=value)
+
+    def lens(self,name,value=None):
+        lo=float(self.limits['Min'+name])
+        hi=float(self.limits['Max'+name])
+        require(hi>lo)
+        low,high={'Zoom':(0,0x4000),'Focus':(0x1000,0xc000),'Iris':(0,17)}[name]
+        key=name.lower()
+        if value is None:
+            v=float(self.ptz(query='position')[key])
+            return digits(low+(high-low)*clamp((v-lo)/(hi-lo),0,1))
+        v=round(lo+(hi-lo)*clamp((value-low)/(high-low),0,1))
+        self.ptz(**{key:v})
+
+class Bridge:
+    def __init__(self,cam,timeout):
+        self.cam,self.timeout=cam,timeout
+        self.running={}
+
+    def drive(self,key,value):
+        stop='0,0' if key=='continuouspantiltmove' else '0'
+        self.running[key]=(time.monotonic()+self.timeout,stop)
+        self.cam.ptz(**{key:value})
+        if str(value)==stop:
+            self.running.pop(key,None)
+
+    def check(self,force=False):
+        for key,(deadline,stop) in list(self.running.items()):
+            if force or time.monotonic()>=deadline:
+                try:
+                    self.drive(key,stop)
+                except Exception as e:
+                    print('STOPP misslyckades',key,e,flush=True)
+                    self.running[key]=(time.monotonic()+0.3,stop)
+
+    def execute(self,b):
+        c=self.cam
+        if b==bytes.fromhex('883001ff'):
+            return bytes.fromhex('883002ff')
+        if b==bytes.fromhex('88010001ff'):
+            self.check(True)
+            return bytes.fromhex('88010001ff')
+        require(len(b)>=5 and 129<=b[0]<=135 and b[-1]==255)
+        typ,cat,op=b[1:4]
+        p=b[4:-1]
+        if typ==9:
+            if (cat,op)==(0,2):
+                return bytes.fromhex('00010001010002')
+            if (cat,op)==(4,0):
+                return b'\x02'
+            if (cat,op)==(6,0x12):
+                pos=c.ptz(query='position')
+                return digits(float(pos['pan'])*16)+digits(float(pos['tilt'])*16)
+            require(cat==4)
+            if op in (0x47,0x48):
+                return c.lens('Zoom' if op==0x47 else 'Focus')
+            if op in (0x38,0x33):
+                return bytes([2 if c.ptz(query='position')[{0x38:'autofocus',0x33:'backlight'}[op]]=='on' else 3])
+            if op in (0x35,0x39):
+                wb=op==0x35
+                mode=c.settings().findtext(('WhiteBalance' if wb else 'Exposure')+'/Mode')
+                return bytes([{'AUTO':0,'MANUAL':5 if wb else 3}[mode]])
+            if op-64 in fields:
+                if op==0x4b and 'MinIris' in c.limits:
+                    return c.lens('Iris')
+                return c.image(op-64)
+            raise ValueError('Okänd fråga')
+        require(typ==1)
+        if cat==6:
+            if op==1:
+                x,y,h,v=p
+                require(h in (1,2,3) and v in (1,2,3))
+                pan=round(min(x,24)*100/24)*[0,-1,1,0][h]
+                tilt=round(min(y,20)*5)*[0,1,-1,0][v]
+                self.drive('continuouspantiltmove',f'{pan},{tilt}')
+            elif op in (2,3):
+                require(len(p)==10)
+                a,d=number(p[2:6]),number(p[6:])
+                def signed(n):
+                    return (n-65536 if n>=32768 else n)/16
+                prefix='r' if op==3 else ''
+                c.ptz(**{prefix+'pan':signed(a),prefix+'tilt':signed(d),'speed':clamp(round(p[0]*100/24),1,100)})
+            elif op==4:
+                c.ptz(move='home')
+            else:
+                raise ValueError('Okänt rörelsekommando')
+            return
+        require(cat==4)
+        if op in (7,8):
+            val,=p
+            require(val in (0,2,3) or 32<=val<=39 or 48<=val<=55)
+            speed=0 if val==0 else (50 if val<4 else round(((val&7)+1)*12.5))*(-1 if val==3 or val>=48 else 1)
+            if op==8 and speed and 'continuousfocusmove' not in self.running:
+                c.ptz(autofocus='off')
+            self.drive('continuouszoommove' if op==7 else 'continuousfocusmove',speed)
+        elif op in (0x47,0x48):
+            n=number(p)
+            if op==0x48:
+                c.ptz(autofocus='off')
+            c.lens('Zoom' if op==0x47 else 'Focus',n)
+        elif op==0x38:
+            val,=p
+            if val==16:
+                val=3 if c.ptz(query='position')['autofocus']=='on' else 2
+            c.ptz(autofocus={2:'on',3:'off'}[val])
+        elif op==0x18 and p==b'\x01':
+            c.ptz(autofocus='on')
+            time.sleep(.45)
+            c.ptz(autofocus='off')
+        elif op==0x33:
+            c.ptz(backlight={2:'on',3:'off'}[p[0]])
+        elif op==0x3f:
+            mode,n=p
+            require(n<128)
+            if mode==2:
+                c.ptz(gotoserverpresetname=f'IRIZ{n}')
+            else:
+                key={0:'removeserverpresetname',1:'setserverpresetname'}[mode]
+                res=c.call('/axis-cgi/com/ptzconfig.cgi?'+urlencode({key:f'IRIZ{n}'}))
+                require(not res.strip().lower().startswith(('error','<')),res[:120])
+        elif op==0x35:
+            c.write('WhiteBalance',{0:'AUTO',5:'MANUAL'}[p[0]])
+        elif op==0x39:
+            mode={0:'AUTO',3:'MANUAL'}[p[0]]
+            c.write('Exposure',mode)
+        elif op in fields or op-64 in fields:
+            k=op%64
+            action=number(p) if op>=64 else {0:'reset',2:'+',3:'-'}[p[0]]
+            if k==11 and 'MinIris' in c.limits:
+                if action in ('+','-'):
+                    c.ptz(autoiris='off')
+                    c.ptz(riris=round((float(c.limits['MaxIris'])-float(c.limits['MinIris']))/17)*(1 if action=='+' else -1))
+                else:
+                    c.ptz(autoiris='off')
+                    c.lens('Iris',9 if action=='reset' else action)
+            else:
+                c.image(k,action)
+        else:
+            raise ValueError('Okänt bildkommando')
+
+def serve(a,bridge):
+    cache={}
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.bind((a.bind,a.port))
+        sock.settimeout(.08)
+        print(f'UDP {a.bind}:{a.port} tar emot från {a.controller}',flush=True)
+        while True:
+            if bridge:
+                bridge.check()
+            try:
+                raw,addr=sock.recvfrom(1024)
+            except socket.timeout:
+                continue
+            if addr[0]!=a.controller or not raw:
+                continue
+            print('RX',addr,raw.hex(' '),flush=True)
+            if not bridge:
+                continue
+            framed=raw[0] in (1,2)
+            b=raw
+            if framed:
+                if len(raw)<8:
+                    continue
+                kind,size,seq=struct.unpack('!HHI',raw[:8])
+                b=raw[8:]
+                if size!=len(b):
+                    continue
+                if kind==0x200 and b==b'\x01':
+                    cache.clear()
+                    sock.sendto(struct.pack('!HHI',0x201,1,seq)+b,addr)
+                    continue
+                if kind not in (0x100,0x110):
+                    continue
+                now=time.monotonic()
+                cache={k:v for k,v in cache.items() if now-v[0]<3}
+                if (addr,raw) in cache:
+                    sock.sendto(cache[addr,raw][1],addr)
+                    continue
+            if len(b)<3 or b[-1]!=255:
+                continue
+            def frame(payload):
+                return (struct.pack('!HHI',0x111,len(payload),seq) if framed else b'')+payload
+            reply=bytes([((b[0]&7)+8)<<4])
+            cmd=b[1]==1 and b[0]!=136
+            if cmd:
+                sock.sendto(frame(reply+b'\x41\xff'),addr)
+            try:
+                result=bridge.execute(b)
+                payload=result if b[0]==136 else reply+(b'\x51' if cmd else b'\x50')+(result or b'')+b'\xff'
+            except Exception as e:
+                print('Avvisat:',e,flush=True)
+                payload=reply+(b'\x61' if cmd else b'\x60')+b'\x41\xff'
+            data=frame(payload)
+            if framed:
+                cache[addr,raw]=(time.monotonic(),data)
+            sock.sendto(data,addr)
+            print('TX',data.hex(' '),flush=True)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bind',default='192.168.2.78')
+    parser.add_argument('--controller',default='192.168.2.119')
+    parser.add_argument('--port',type=int,default=52381)
+    parser.add_argument('--camera',default='http://192.168.2.111')
+    parser.add_argument('--source',type=int,default=0)
+    parser.add_argument('--user',default='ptz')
+    parser.add_argument('--timeout',type=float,default=2.0)
+    parser.add_argument('--listen',action='store_true',help='Visa bara UDP-paket')
+    parser.add_argument('--probe',action='store_true',help='Läs kamerans funktioner och avsluta')
+    a=parser.parse_args()
+    require(.3<=a.timeout<=10,'Timeout 0.3–10 s')
+    if a.listen:
+        return serve(a,None)
+    cam=Axis(a.camera.rstrip('/'),a.user,os.getenv('AXIS_PASSWORD') or getpass.getpass('Axis-lösenord: '),a.source)
+    pos=cam.ptz(query='position')
+    require('pan' in pos,'Kontrollera VAPIX-kontots PTZ-behörighet')
+    print(pos)
+    try:
+        cam.limits=cam.ptz(query='limits')
+        print(cam.limits)
+    except Exception as e:
+        print('Gränser saknas:',e)
+    if a.probe:
+        for fn in (cam.opts,cam.settings):
+            try:
+                root=fn()
+                ET.indent(root)
+                print(ET.tostring(root,encoding='unicode'))
+            except Exception as e:
+                print('ONVIF Imaging:',e)
+        return
+    bridge=Bridge(cam,a.timeout)
+    def stop(*args):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,stop)
+    try:
+        serve(a,bridge)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge.check(True)
+
+if __name__=='__main__':
+    main()
