@@ -1,4 +1,6 @@
-# PTZ Studio 4.6 för Linux
+# PTZ Studio 4.7 för Linux
+
+Läs [Nytt i 4.7](NYTT-4.7.md) för bildkontroll och återställning av inställningar.
 
 Läs [Nytt i 4.6](NYTT-4.6.md) för kamerafrekvens och bildformat inför SDI-produktion.
 Läs [Nytt i 4.5](NYTT-4.5.md) för sensorvärden och IRIZ-kommandon.
