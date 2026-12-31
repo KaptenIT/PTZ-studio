@@ -14,7 +14,7 @@ main{max-width:1220px;margin:auto;padding:32px 28px 48px}.top{display:flex;align
 button{border:1px solid var(--line);color:var(--text);background:var(--surface2);border-radius:8px;padding:8px 11px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.primary{background:var(--accent);color:#082923;border-color:var(--accent);font-weight:750}.danger{color:var(--danger)}button:disabled{opacity:.55;cursor:not-allowed}
 form{padding:20px;display:grid;gap:15px}label{font-size:13px;font-weight:650;display:block;margin-bottom:6px}input:not([type=checkbox]),select{width:100%;border:1px solid var(--line);background:#101a24;color:var(--text);padding:10px 11px;border-radius:8px;font:inherit;min-width:0}input::placeholder{color:#7b91a3}.formrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}.checks{display:flex;gap:16px;flex-wrap:wrap}.checks label{margin:0;display:flex;align-items:center;gap:7px;font-weight:500}input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px}.help{font-size:12px;color:var(--muted);display:block;margin-top:5px}.form-actions{display:flex;gap:8px}.form-actions .primary{flex:1;padding:11px}.notice{margin:0 0 17px;border-radius:10px;padding:12px 15px;background:#203a32;color:var(--green);overflow-wrap:anywhere}.notice.error{background:#40252b;color:var(--danger)}.notice[hidden]{display:none}.empty{text-align:center;padding:45px 20px;color:var(--muted)}.empty-symbol{display:block;font-size:28px;color:var(--accent);margin-bottom:8px}footer{color:var(--muted);font-size:12px;text-align:center;margin-top:27px}a{color:var(--accent)}
 @media(max-width:850px){.layout{grid-template-columns:1fr}.formpanel{grid-row:1}.top{align-items:flex-start}}@media(max-width:550px){header>div,main{padding-left:15px;padding-right:15px}.summary{gap:7px}.metric{padding:12px 10px}.metric strong{font-size:24px}.metric p{font-size:11px}.camera{grid-template-columns:1fr}.camera-right{text-align:left}.buttons{justify-content:flex-start}.server{font-size:11px}.brand{font-size:16px}h1{font-size:28px}}
-</style>
+textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 monospace;overflow-wrap:anywhere}textarea:focus{outline:2px solid var(--accent)}</style>
 </head>
 <body>
 <header><div><div class="brand"><div class="mark" aria-hidden="true">↗</div> PTZ Studio</div><div class="server" id="server"><span class="dot"></span><span id="server-status">Ansluter…</span></div></div></header>
@@ -28,7 +28,7 @@ form{padding:20px;display:grid;gap:15px}label{font-size:13px;font-weight:650;dis
 <form id="camera-form">
 <div><label for="id">Kamera-ID</label><input id="id" name="id" required maxlength="48" pattern="[a-zA-Z0-9_\-]+" placeholder="axis-1" autocomplete="off"></div>
 <div><label for="name">NDI-namn</label><input id="name" name="name" required maxlength="180" placeholder="Kamera 1" autocomplete="off"></div>
-<div><label for="url">RTSP-adress</label><input id="url" name="url" type="password" required placeholder="rtsp://192.168.1.100/axis-media/media.amp" autocomplete="new-password"><span class="help" id="urlhelp">Använd rtsp://användare:lösenord@adress/ström vid inloggning.</span><button type="button" id="showurl" style="margin-top:7px">Visa adress</button></div>
+<div><label for="url">RTSP-adress</label><textarea id="url" name="url" rows="3" maxlength="4096" required placeholder="rtsp://192.168.2.111/axis-media/media.amp" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea><span class="help">Hela adressen visas, inklusive eventuellt användarnamn och lösenord.</span></div>
 <div class="formrow"><div><label for="transport">Transport</label><select id="transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></div><div><label for="resolution">Upplösning</label><select id="resolution"><option value="auto">Automatisk</option><option value="1280x720">720p</option><option value="1920x1080">1080p</option><option value="3840x2160">2160p</option></select></div></div>
 <div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
 <div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
@@ -38,7 +38,7 @@ form{padding:20px;display:grid;gap:15px}label{font-size:13px;font-weight:650;dis
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.0</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.1</footer>
 </main>
 <script>
 "use strict";
@@ -82,10 +82,25 @@ async function change(action,id,camera){if(busy)return false;busy=true;render();
  catch(e){feedback(e.message,true);return false}
  finally{busy=false;$("submit").disabled=false;render();await refresh()}
 }
-function reset(){editing=null;$("camera-form").reset();$("id").disabled=false;$("url").required=true;$("url").type="password";$("showurl").textContent="Visa adress";$("urlhelp").textContent="Använd rtsp://användare:lösenord@adress/ström vid inloggning.";$("form-title").textContent="Lägg till kamera";$("submit").textContent="Lägg till kamera";$("cancel").hidden=true}
-function edit(c){editing=c.id;$("ptz").value=c.ptz;$("id").value=c.id;$("id").disabled=true;$("name").value=c.name;$("url").value="";$("url").required=false;$("url").type="password";$("showurl").textContent="Visa adress";$("urlhelp").textContent="Låt fältet vara tomt för att behålla nuvarande RTSP-adress.";$("transport").value=c.transport;$("resolution").value=c.resolution;$("fps").value=c.fps;$("audio").checked=c.audio_enabled;$("enabled").checked=c.enabled;$("form-title").textContent="Ändra kamera";$("submit").textContent="Spara";$("cancel").hidden=false;$("camera-form").scrollIntoView({behavior:"smooth",block:"nearest"});$("name").focus()}
+let selection=0;
+function reset(){
+ selection++;editing=null;$("camera-form").reset();$("id").disabled=false;
+ $("form-title").textContent=$("submit").textContent="Lägg till kamera";$("cancel").hidden=true
+}
+async function edit(c){
+ const current=++selection;
+ try{
+  const data=await request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify({action:"read-url",id:c.id})});
+  if(current!==selection)return;
+  editing=c.id;
+  for(const k of ["id","ptz","name","transport","resolution","fps"])$(k).value=c[k];
+  $("id").disabled=true;$("url").value=data.url;
+  $("audio").checked=c.audio_enabled;$("enabled").checked=c.enabled;
+  $("form-title").textContent="Ändra kamera";$("submit").textContent="Spara";$("cancel").hidden=false;
+  $("camera-form").scrollIntoView({behavior:"smooth",block:"nearest"});$("url").focus()
+ }catch(e){if(current===selection)feedback(e.message,true)}
+}
 $("cancel").onclick=reset;$("refresh").onclick=refresh;
-$("showurl").onclick=()=>{let reveal=$("url").type==="password";$("url").type=reveal?"text":"password";$("showurl").textContent=reveal?"Dölj adress":"Visa adress"};
 $("camera-form").onsubmit=async e=>{e.preventDefault();const camera={ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
 refresh();setInterval(()=>{if(!busy)refresh()},2000);
 </script>

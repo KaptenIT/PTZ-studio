@@ -558,6 +558,11 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") == "read-url":
+                manager = self.server.manager
+                with manager.lock:
+                    url = manager.cameras[req["id"]]["url"]
+                return self.reply(200, {"url": url})
             self.server.manager.change(req.get("action"), req.get("id"), req.get("camera"))
             self.reply(200, {"ok": True})
         except (ValueError, TypeError, KeyError, TimeoutError) as exc:
