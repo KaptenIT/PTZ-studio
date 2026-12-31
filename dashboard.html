@@ -199,7 +199,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.3</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.4</footer>
 </main>
 <script>
 "use strict";
@@ -333,6 +333,11 @@ function render(){
    left.append(el("div","message","Kontroller "+c.controller+(c.ptz_last?" · Senast "+c.ptz_last:"")));
    left.append(el("div","details","Ut · "+$("protocol").querySelector('option[value="'+c.protocol+'"]').textContent+" · "+(c.control_host||c.source_host)+":"+c.control_port));
    if(c.protocol==="axis"){
+   left.append(el("div","details","VISCA · senaste svar per reglage"));
+   if(c.wb_result)left.append(el("div","message",c.wb_result));
+   const replies=Object.entries(c.visca_feedback||{});
+   if(!replies.length)left.append(el("div","message","Väntar på fokus, vitbalans eller exponering från IRIZ"));
+   for(const [key,val] of replies)left.append(el("div","message",key+" · "+val));
    left.append(button("Positioner och WDR",()=>openControls(c)));
    left.append(button("Läs fokus",async()=>{
     try{

@@ -649,6 +649,8 @@ class Manager:
                 safe.update(bind=self.bind, controller=self.controller)
                 if listener:
                     w = listener.w
+                    safe["visca_feedback"]=getattr(w,"feedback",{})
+                    safe["wb_result"]=getattr(w,"wb_result","")
                     safe.update(ptz_state=w.status, ptz_last=w.last, ptz_error=w.error)
                 result.append(safe)
             return result
