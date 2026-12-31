@@ -1,0 +1,12 @@
+[Unit]
+Description=IRIZ Axis 2.0
+
+[Service]
+ExecStart=/usr/bin/python3 %h/IRIZ-2/studio.py --bind 192.168.9.194
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
