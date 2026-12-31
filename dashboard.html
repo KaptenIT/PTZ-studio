@@ -99,7 +99,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.8</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.8.1</footer>
 </main>
 <script>
 "use strict";
@@ -325,7 +325,8 @@ async function gridStatus(){
  gridKeys=keys;gridEnabled=m.ready&&c.web;
  const show=x=>Object.entries(x).map(([k,v])=>k+" "+v+(typeof v==="number"?" fps":"")).join("  ·  ");
  $("gridbrief").textContent=m.ready?(show(m.status)||"Av · välj kameror och utgångar"):"Installera Pillow enligt MULTIVIEW.md";
- $("gridstats").textContent=show(m.rates);
+ $("gridstats").textContent=[show(m.rates),...Object.entries(m.errors||{}).map(([id,e])=>id+" · "+e)].filter(Boolean).join(" / ");
+ if(!c.web&&m.ready)$("gridstats").textContent+=" · För bild här, markera Webbvideo och tryck Spara multiview.";
  $("gridurl").textContent=[c.rtsp?m.url:"",c.ndi?"PTZ Studio - Multiview":""].filter(Boolean).join("  /  ");
  gridView()
 }
@@ -337,7 +338,7 @@ $("gridform").onsubmit=async e=>{
  try{await sendTally(v);$("gridimage").removeAttribute("src");await gridStatus();$("gridmsg").textContent="Multivyn sparad"}
  catch(err){$("gridmsg").textContent=err.message}finally{$("gridsave").disabled=false}
 };
-refresh().then(gridStatus);setInterval(()=>{if(gridReady)gridStatus().catch(()=>{$("gridbrief").textContent="Ingen kontakt"})},2000);
+refresh().then(gridStatus);setInterval(()=>{gridStatus().catch(()=>{$("gridbrief").textContent="Ingen kontakt"})},2000);
 telemetry();network();setInterval(()=>{if(!busy)refresh()},2000);
 </script>
 </body>
