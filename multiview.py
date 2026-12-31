@@ -1,5 +1,7 @@
 """Shared, clocked mosaic. Independent latest-frame inputs and outputs."""
-import ctypes, io, json, os, subprocess as sp, sys, threading, time
+import relay
+from urllib.parse import urlsplit
+import socket, struct, ctypes, io, json, os, subprocess as sp, sys, threading, time
 from pathlib import Path
 sys.path.insert(0,str(Path.home()/'.local/share/ptz-studio-mix'))
 try:
@@ -7,13 +9,13 @@ try:
 except ImportError:
     Image=None
 
-DEFAULT=dict(web=False,rtsp=False,ndi=False,layout='2x2',height=720,fps=25,mbps=4,slots=[])
+DEFAULT=dict(economy=False,web=False,rtsp=False,ndi=False,layout='2x2',height=720,fps=25,mbps=4,slots=[])
 BUS={'pv4':(4,1),'pv8':(4,2),'pv16':(8,2)}
 NAME='PTZ Studio - Multiview'
 
 def validate(o,rows):
     c={k:o.get(k,v) for k,v in DEFAULT.items()}
-    if not all(type(c[k]) is bool for k in ('web','rtsp','ndi')) or c['layout'] not in ('2x2','3x3','4x3',*BUS):
+    if not all(type(c[k]) is bool for k in ('web','rtsp','ndi','economy')) or c['layout'] not in ('2x2','3x3','4x3',*BUS):
         raise ValueError('Ogiltiga multivyval')
     if c['height'] not in (720,1080) or c['fps'] not in (15,25,30) or c['mbps'] not in (2,4,6,8,12):
         raise ValueError('Ogiltigt videoformat')
@@ -59,11 +61,18 @@ class Grid:
         self.bottom=self.h-m*self.th
         self.rows={k:rows[k] for k in self.slots+self.fixed if k in rows}
         self.frames={}
+        self.owners={}
+        unique={}
+        for key,row in self.rows.items():
+            self.owners[key]=unique.setdefault((row.get('url',key),row.get('transport')),key)
         self.rates={}
         self.errors={}
         self.status={}
         self.stop=threading.Event()
         self.processes=set()
+        self.labels={}
+        self.jobs={}
+        self.timings={}
         self.lock=threading.Lock()
         self.threads=[]
         self.latest=None
@@ -71,7 +80,7 @@ class Grid:
         self.view_until=0
         self.active=Image is not None and any(c[k] for k in ('web','rtsp','ndi'))
         if not self.active: return
-        for key in self.rows: self.launch(self.input,key)
+        for key in set(self.owners.values()): self.launch(self.input,key)
         for out in ('rtsp','ndi','web'):
             if c[out]: self.launch(self.output,out)
         self.launch(self.compose)
@@ -93,6 +102,7 @@ class Grid:
         if p:
             if p.poll() is None: p.kill()
             p.wait()
+            self.jobs.pop(p.pid,None)
             with self.lock: self.processes.discard(p)
 
     def close(self):
@@ -122,17 +132,61 @@ class Grid:
                         self.errors[key]=message
                         break
 
+    def visible(self):
+        return self.c['rtsp'] or self.c['ndi'] or time.monotonic()<self.view_until
+
+    def tap(self,key):
+        for k,stream in list(getattr(self.monitor,'streams',{}).items()):
+            if self.owners.get(k)==key and stream.status()['state']=='live':
+                return getattr(stream,'tap_path',None)
+
     def input(self,key):
         row=self.rows[key]
         w,h=(self.w//2,self.h//2) if self.bus else (self.tw,self.th)
+        source=row['url']
+        if self.c.get('economy') and urlsplit(source).path=='/axis-media/media.amp':
+            source=relay.proxy_source(source,'640x360')
         cmd=['ffmpeg','-nostdin','-v','error','-rtsp_transport',row['transport'],'-timeout','5000000',
-             '-threads','2','-i',row['url'],'-map','0:v:0','-an','-vf',
-             f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2',
+             '-threads','2','-i',source,'-map','0:v:0','-an','-vf',
+             f'scale={w}:{h}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2',
              '-fps_mode','passthrough','-pix_fmt','rgb24','-threads','1','-f','rawvideo','pipe:1']
+        cmd[1:1]=['-filter_threads','1']
         while not self.stop.is_set():
-            p=None
+            if not self.visible():
+                self.errors.pop(key,None)
+                self.stop.wait(.15)
+                continue
+            p=conn=None
+            switch=False
+            path=self.tap(key)
             try:
-                p=self.spawn(cmd,stdout=sp.PIPE,stderr=sp.PIPE)
+                args=cmd
+                if path:
+                    try:
+                        conn=socket.socket(socket.AF_UNIX)
+                        conn.settimeout(2)
+                        conn.connect(path)
+                        conn.sendall(bytes([self.c["fps"]]))
+                        header=b''
+                        while len(header)<8:
+                            part=conn.recv(8-len(header))
+                            if not part: raise OSError()
+                            header+=part
+                        width,height=struct.unpack('!II',header)
+                        conn.setblocking(True)
+                        args=cmd[:6]+['-f','rawvideo','-pixel_format','uyvy422','-video_size',f'{width}x{height}',
+                            '-i','pipe:0']+cmd[cmd.index('-map'):]
+                    except OSError:
+                        if conn: conn.close()
+                        conn=None
+                if not conn:
+                    args=cmd.copy()
+                    index=args.index('-vf')+1
+                    fps=self.c['fps']
+                    args[index]=f"select='isnan(prev_selected_t)+gt(floor(t*{fps}+0.001),floor(prev_selected_t*{fps}+0.001))',"+args[index]
+                p=self.spawn(args,stdin=conn,stdout=sp.PIPE,stderr=sp.PIPE)
+                self.jobs[p.pid]=("Multiview · delad NDI-bild · " if conn else "Multiview · RTSP in · ")+key
+                if conn: conn.close()
                 threading.Thread(target=self.read_errors,args=(key,p.stderr),daemon=True).start()
                 start=time.monotonic()
                 count=0
@@ -140,6 +194,9 @@ class Grid:
                     data=p.stdout.read(w*h*3)
                     if len(data)!=w*h*3: break
                     now=time.monotonic()
+                    if not self.visible() or (not path and self.tap(key)):
+                        switch=True
+                        break
                     self.errors.pop(key,None)
                     self.frames[key]=(now,Image.frombytes('RGB',(w,h),data))
                     count+=1
@@ -149,11 +206,13 @@ class Grid:
             except FileNotFoundError: self.errors[key]='FFmpeg saknas'
             except OSError: self.errors[key]='Kan inte starta FFmpeg'
             finally:
+                if conn: conn.close()
                 self.errors.setdefault(key,'Ingen videobild, försöker igen')
                 self.finish(p)
+                if p and p.stdout: p.stdout.close()
                 self.frames.pop(key,None)
                 self.rates[key]=0
-            self.stop.wait(2)
+            if not switch: self.stop.wait(2)
 
     def render(self,now,font):
         canvas=Image.new('RGB',(self.w,self.h),'#080e16')
@@ -166,7 +225,7 @@ class Grid:
         frames=self.frames.copy()
         def tile(k,x,y,w,h,state,title=''):
             color={'1':'#ed2039','2':'#008850'}.get(state,'#172436')
-            ts,frame=frames.get(k,(0,None))
+            ts,frame=frames.get(self.owners.get(k,k),(0,None))
             live=frame is not None and now-ts<2
             if live:
                 if frame.size!=(w,h): frame=frame.resize((w,h),0)
@@ -177,12 +236,18 @@ class Grid:
             end=y+h-1
             size=max(22,h//12)
             draw.rectangle((x,y,x+w-1,end),outline=color,width=4)
-            draw.rectangle((x,end-size,x+w-1,end),fill=color)
-            try:
-                text=text[:max(20,w//6)]
-                while text and draw.textlength(text,font=font)>w-16: text=text[:-3]+'…' if len(text)>3 else ''
-                draw.text((x+8,end-size+2),text,fill='white',font=font)
-            except UnicodeError: draw.text((x+8,end-size+2),k,fill='white',font=font)
+            key=(w,size,color,text)
+            if key not in self.labels:
+                if len(self.labels)>=128: self.labels.clear()
+                strip=Image.new('RGB',(w,size+1),color)
+                pen=ImageDraw.Draw(strip)
+                try:
+                    text=text[:max(20,w//6)]
+                    while text and pen.textlength(text,font=font)>w-16: text=text[:-3]+'…' if len(text)>3 else ''
+                    pen.text((8,2),text,fill='white',font=font)
+                except UnicodeError: pen.text((8,2),k,fill='white',font=font)
+                self.labels[key]=strip
+            canvas.paste(self.labels[key],(x,end-size))
         if self.bus:
             for i,(state,label) in enumerate([('2','PREVIEW'),('1','PROGRAM')]):
                 matches=list(dict.fromkeys(k for k in self.slots if states.get(k)==state))
@@ -196,6 +261,10 @@ class Grid:
             tile(k,x,y,self.tw,self.th,states[k])
         return canvas
 
+    def measure(self,label,start):
+        ms=(time.monotonic()-start)*1000
+        self.timings[label]=round(.9*self.timings.get(label,ms)+.1*ms,2)
+
     def compose(self):
         try: font=ImageFont.truetype('DejaVuSans.ttf',max(14,self.th//18))
         except OSError: font=ImageFont.load_default()
@@ -203,9 +272,18 @@ class Grid:
         count=seq=0
         while not self.stop.is_set():
             now=time.monotonic()
+            if not self.visible():
+                self.status['mix']='Vilar'
+                self.timings.clear()
+                self.jpeg=self.latest=None
+                self.stop.wait(.15)
+                start=deadline=time.monotonic()
+                count=0
+                continue
             canvas=self.render(now,font)
             seq+=1
             self.latest=(seq,canvas,canvas.tobytes() if self.c['ndi'] or self.c['rtsp'] else None)
+            self.measure('Bildmix',now)
             count+=1
             if now-start>=2:
                 self.status['mix']=round(count/(now-start),1)
@@ -217,13 +295,13 @@ class Grid:
     def output(self,out):
         fps=self.c['fps']
         rate=str(self.c['mbps'])+'M'
-        raw=['ffmpeg','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s',f'{self.w}x{self.h}','-r',str(fps),'-i','pipe:0','-an','-threads','2']
+        raw=['ffmpeg','-v','error','-filter_threads','1','-f','rawvideo','-pix_fmt','rgb24','-s',f'{self.w}x{self.h}','-r',str(fps),'-i','pipe:0','-an','-threads','2']
         while not self.stop.is_set():
             p=q=None
             self.status[out]='Startar'
             try:
                 if out=='rtsp':
-                    p=self.spawn(raw+['-c:v','libx264','-preset','veryfast','-tune','zerolatency','-profile:v','baseline',
+                    p=self.spawn(raw+['-c:v','libx264','-preset',('ultrafast' if self.c.get('economy') else 'veryfast'),'-tune','zerolatency','-profile:v','baseline',
                         '-pix_fmt','yuv420p','-bf','0','-g',str(fps//2),'-x264-params','repeat-headers=1',
                         '-b:v',rate,'-maxrate',rate,'-bufsize',rate,'-f','rtsp','-rtsp_transport',self.transport,
                         'rtsp://127.0.0.1:8554/multiview'],stdin=sp.PIPE)
@@ -232,12 +310,15 @@ class Grid:
                     q=self.spawn([sys.executable,__file__,str(self.w),str(self.h),str(fps)],stdin=p.stdout,stdout=sp.PIPE)
                     p.stdout.close()
                     os.set_blocking(q.stdout.fileno(),False)
+                for child in (p,q):
+                    if child: self.jobs[child.pid]="Multiview · "+out.upper()+" ut"
                 seq=count=0
                 start=time.monotonic()
                 while not self.stop.is_set():
                     frame=self.latest
                     if q and q.poll() is not None: raise BrokenPipeError()
                     if out=='web' and self.view_until<time.monotonic():
+                        self.timings.pop('Webb JPEG',None)
                         self.status[out]='Väntar'
                         self.stop.wait(.1)
                         start=time.monotonic()
@@ -247,6 +328,7 @@ class Grid:
                         self.stop.wait(.003)
                         continue
                     seq,image,data=frame
+                    tick=time.monotonic()
                     if out=='web':
                         buf=io.BytesIO()
                         image.save(buf,'JPEG',quality=72)
@@ -254,6 +336,7 @@ class Grid:
                     else:
                         p.stdin.write(data)
                         p.stdin.flush()
+                    self.measure("Webb JPEG" if out=="web" else out.upper()+" · skrivtid",tick)
                     count+=(q.stdout.read() or b'').count(b'1') if q else 1
                     now=time.monotonic()
                     if now-start>=2:

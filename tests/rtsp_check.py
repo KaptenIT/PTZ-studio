@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as d:
     cam=sp.Popen('ffmpeg -v error -re -f lavfi -i testsrc2=size=640x360:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -f rtsp -rtsp_transport tcp'.split()+[src])
     r=relay.Relay('192.168.2.119')
     try:
-        for mode,width in [('copy',640),('720p',1280),('safe',640),('low',640),('legacy',640)]:
+        for mode,width in [('fast360',640),('fast720',1280),('copy',640),('720p',1280),('safe',640),('low',640),('legacy',640)]:
             if mode in ('low','legacy'):
                 r.close()
                 r.policy['output']='udp' if mode=='low' else 'tcp'

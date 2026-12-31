@@ -1,5 +1,6 @@
-# PTZ Studio 3.9.1 för Linux
+# PTZ Studio 4.0 för Linux
 
+Se DRIFT.md för snabbprofiler, mätvärden, positioner och WDR.
 Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
     bash install.sh

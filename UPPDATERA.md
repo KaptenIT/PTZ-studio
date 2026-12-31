@@ -1,4 +1,4 @@
-# PTZ Studio 3.9.1 för Linux
+# PTZ Studio 4.0 för Linux
 
 Packa upp och kör följande i PTZ-Studio som ditt vanliga konto. Samma kommando gäller för nyinstallation och uppdatering.
 
@@ -20,9 +20,9 @@ Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tid
 
 ## Multiview och vMix
 
-Öppna Multiview och fyll i vMix-datorns IPv4-adress. TCP 8099 ska kunna nås från servern. Töm fältet för att koppla från. Välj Ändra på varje kamera och ange vMix-ingångens nummer. Kontrollera numren om du ändrar ordningen i vMix. Rött är Program och grönt Preview. Okänd betyder att tally saknas. Prova först i en testproduktion. Ingen styrning skickas till vMix.
+Öppna Systemövervakning och fyll i vMix-datorns IPv4-adress. TCP 8099 ska kunna nås från servern. Töm fältet för att koppla från. Välj Ändra på varje kamera och ange vMix-ingångens nummer. Kontrollera numren om du ändrar ordningen i vMix. Rött är Program och grönt Preview. Okänd betyder att tally saknas. Prova först i en testproduktion. Ingen styrning skickas till vMix.
 
-Axis-bilder hämtas via HTTP Digest från kamerans JPEG-tjänst för kanaler med PTZ aktiverad. Högst cirka 2 bilder/s per kamera och öppet webbfönster. Stäng multivyn när den inte används. CPU och minne gäller Linux-servern, nätvärden anges per gränssnitt. Summera inte VLAN och dess fysiska nätkort.
+Äldre Axis JPEG har ersatts av Multiview · RTSP. Alla kameror kan visas med PTZ av. Se MULTIVIEW.md och DRIFT.md.
 
 De röda lamporna på V5915 indikerar enligt manualen nätverksöverföring eller inspelning. Lampstyrning är av tills du aktiverar den under Tallyinställningar. Utanför sändning kan du köra python3 lamp_probe.py 192.168.2.111 från den uppackade katalogen. Verktyget läser före och efter en manuell ändring av tallyinställningen. Det skickar inget ändringskommando. Om det inte hittar någon parameter behövs information om vad kamerans webbgränssnitt skickar. Dela inga lösenord eller autentiseringshuvuden.
 ## Kontrollera fokus

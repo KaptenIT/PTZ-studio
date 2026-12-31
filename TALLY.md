@@ -1,4 +1,4 @@
-# PTZ Studio 3.9.1 • fysisk tally
+# PTZ Studio 4.0 • fysisk tally
 
 Kör `bash install.sh` enligt START.md.
 
@@ -18,7 +18,7 @@ Under Tallyinställningar på kamerakortet väljer du från anslutna mixrar. Mar
 
 - OBS Studio 28 eller senare. Aktivera WebSocket och ange IP, port (normalt 4455) och lösenord under Tally · OBS och ATEM. Välj en scen eller källa. Källor följer aktiverade objekt även i grupper och underliggande scener. Ett aktiverat objekt kan vara skymt. Preview kräver studioläge.
 - ATEM. Ange IP under Tally · OBS och ATEM. Tillåt UDP 9910. Namn och tally beror på vad switchern rapporterar till PyATEMMax.
-- vMix. Ange IP under Multiview för TCP 8099. Välj ingång från listan eller ange nummer under Ändra. Ett eget nummer i Tallyinställningar har företräde. Kontrollera numren efter omordning.
+- vMix. Ange IP under Systemövervakning för TCP 8099. Välj ingång från listan eller ange nummer under Ändra. Ett eget nummer i Tallyinställningar har företräde. Kontrollera numren efter omordning.
 
 Ingångar för vMix och ATEM sparas som nummer, OBS-val som namn. Listorna hämtas automatiskt när en mixer är ansluten. Du kan också fylla i uppgifterna manuellt.
 

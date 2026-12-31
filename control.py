@@ -81,3 +81,38 @@ def interfaces():
                 if a['family']=='inet' and not a['local'].startswith('127.')}
     except (OSError,ValueError,subprocess.SubprocessError):
         return {}
+
+
+def camera_command(cfg,req):
+    ip,user,password=credentials(cfg)
+    cam=iriz.Axis('http://'+ip,user,password,None)
+    cmd=req['cmd']
+    if cmd=='position':
+        pos=cam.ptz(query='position')
+        return {key:pos.get(key,'?') for key in ('pan','tilt','zoom','focus','autofocus')}
+    if cmd=='presets':
+        data=cam.ptz(query='presetposall')
+        return dict(names=sorted({v for v in data.values() if v.startswith('IRIZ') and v[4:].isdigit()},key=lambda v:int(v[4:])))
+    if cmd in ('save','recall','delete'):
+        n=req['number']
+        iriz.require(type(n)==int and 0<=n<=127)
+        mode={'save':1,'recall':2,'delete':0}[cmd]
+        iriz.Bridge(cam,2).execute(bytes([129,1,4,63,mode,n,255]))
+    elif cmd=='home':
+        cam.ptz(move='home')
+    elif cmd in ('absolute','relative'):
+        limits=cam.ptz(query='limits')
+        args={}
+        for name in ('Pan','Tilt','Zoom'):
+            value=req.get(name.lower())
+            if value is None: continue
+            lo,hi=float(limits['Min'+name]),float(limits['Max'+name])
+            if cmd=='relative': lo,hi=lo-hi,hi-lo
+            iriz.require(type(value) in (float,int) and lo<=value<=hi)
+            args[('r' if cmd=='relative' else '')+name.lower()]=value if name!='Zoom' else round(value)
+        iriz.require(args)
+        cam.ptz(**args)
+    elif cmd in ('wdr','ON','OFF'):
+        return dict(wdr=cam.wdr(None if cmd=='wdr' else cmd))
+    else: raise ValueError('Okänt kommando')
+    return dict(ok=True)
