@@ -73,6 +73,17 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <details class="panel" style="margin-bottom:18px" id="gridbox">
 <summary style="cursor:pointer;padding:16px"><strong>Multiview · RTSP</strong> <span id="gridbrief" class="help">RTSP / NDI / Webb</span></summary>
 <div style="padding:0 18px"><img id="gridimage" hidden alt="Väntar på video" style="width:100%;background:black;object-fit:contain;aspect-ratio:16/9">
+<details id="scope" style="margin:12px 0">
+<summary style="cursor:pointer">Bildkontroll · histogram och zebra</summary>
+<div class="formrow"><label>Kameraruta<select id="scopeCam"></select></label>
+<label>Zebra<select id="threshold"><option value="90">90 %</option><option value="95" selected>95 %</option><option value="100">100 %</option><option value="101">Av</option></select></label></div>
+<div id="scopePlots" hidden>
+<canvas id="sample" width="320" height="180" style="max-width:100%"></canvas>
+<canvas id="hist" width="256" height="180" style="max-width:100%" aria-label="Histogram från svart till vitt"></canvas>
+</div>
+<output id="scopeInfo"></output>
+<p class="help">Gula ränder markerar ljusa partier i provbilden. Histogrammet visar svart till vänster och vitt till höger. Ungefärliga nivåer från webbvideon, utan ram och namnlist. SDI mäts inte.</p>
+</details>
 <details style="margin:12px 0"><summary style="cursor:pointer">Bildintervall och överhoppade rutor</summary><div id="quality" class="help"></div><p class="help">Intervall mellan de två senaste avkodade bilderna på servern. Vid 25 fps är målet 40 ms. Räknarna gäller lokalt överhoppade bilder sedan multivyn startades. De mäter inte nätförluster eller tid till skärmen.</p></details>
 <div id="gridstats" class="help"></div><code id="gridurl" style="color:var(--accent);overflow-wrap:anywhere"></code>
 <button id="gridfull" hidden>Helskärm</button></div>
@@ -209,7 +220,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.6</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.7</footer>
 </main>
 <script>
 "use strict";
@@ -584,8 +595,66 @@ function gridOptions(slots){
 function chosenSlots(){return Array.from(document.querySelectorAll("#gridcams select"),s=>s.value).concat(Array.from($("buscams").querySelectorAll("select"),s=>s.value))}
 $("glayout").onchange=()=>gridOptions();
 $("autofill").onclick=()=>{slotDraft=cams.map(c=>c.id);gridOptions();$("gweb").checked=true};
+let scopeTimer,scopeConfig,scopeKey,scopeLive=[];
+function scopeOptions(c){
+ scopeConfig=c;
+ const [cols,rows]=scopeLayout(c.layout),sel=$("scopeCam");
+ const choices=c.slots.slice(0,cols*rows).flatMap((id,i)=>id?[[i,(i+1)+" · "+(cams.find(x=>x.id===id)?.name||id)]]:[]);
+ const key=JSON.stringify(choices);
+ if(key===scopeKey)return;
+ scopeKey=key;
+ const old=sel.value;
+ sel.replaceChildren(...choices.map(([i,name])=>new Option(name,i)));
+ if(choices.some(([i])=>String(i)===old))sel.value=old;
+}
+function scopeLayout(layout){
+ return ({pv4:[4,1],pv8:[4,2],pv16:[8,2]})[layout]||layout.split("x").map(Number);
+}
+function drawScope(){
+ const img=$("gridimage"),info=$("scopeInfo"),plots=$("scopePlots"),slot=$("scopeCam").value;
+ function wait(msg){plots.hidden=true;info.textContent=msg}
+ if(!gridEnabled)return wait("Aktivera webbvideo under Layout och utgångar.");
+ if(!slot)return wait("Välj en kamera i multivyn.");
+ const c=scopeConfig,i=Number(slot),W=img.naturalWidth,H=img.naturalHeight;
+ if(!W||!H||!img.hasAttribute("src")||!scopeLive.includes(c.slots[i]))return wait("Väntar på bild från kameran …");
+ const [cols,rows]=scopeLayout(c.layout),bus=c.layout.startsWith("pv");
+ const w=Math.floor(W/cols),h=Math.floor(H/(bus?cols:rows));
+ const x=i%cols*w,y=(bus?H-rows*h:0)+Math.floor(i/cols)*h;
+ const ctx=$("sample").getContext("2d",{willReadFrequently:true});
+ const height=h-5-Math.max(22,Math.floor(h/12));
+ if(height<=0||w<=8)return wait("För liten kameraruta.");
+ // Keep the cropped image's proportions and exclude the letterbox from sampling.
+ const dh=Math.min(180,Math.round(320*height/(w-8))),top=Math.floor((180-dh)/2);
+ ctx.clearRect(0,0,320,180);
+ try{ctx.drawImage(img,x+4,y+4,w-8,height,0,top,320,dh)}
+ catch{return wait("Väntar på webbvideo …")}
+ const frame=ctx.getImageData(0,top,320,dh),pixels=frame.data,bins=new Uint32Array(256);
+ const level=Number($("threshold").value);
+ let bright=0;
+ for(let j=0;j<pixels.length;j+=4){
+  const l=(54*pixels[j]+183*pixels[j+1]+19*pixels[j+2]+128)>>8;
+  bins[l]++;
+  if(l*100>=level*255){
+   bright++;
+   const pos=j/4;
+   if(((pos%320+Math.floor(pos/320))%10)<4){pixels[j]=pixels[j+1]=255;pixels[j+2]=0}
+  }
+ }
+ ctx.putImageData(frame,0,top);
+ const graph=$("hist").getContext("2d"),scale=176/Math.max(...bins);
+ graph.fillStyle="#09121d";graph.fillRect(0,0,256,180);
+ graph.fillStyle="#86dbda";
+ bins.forEach((v,k)=>graph.fillRect(k,180,1,-Math.ceil(v*scale)));
+ info.textContent=level>100?"Zebra av":(bright*100/(320*dh)).toFixed(1)+" % av provbilden ligger på eller över "+level+" %.";
+ plots.hidden=false;
+}
+$("scope").ontoggle=gridView;
+$("threshold").onchange=$("scopeCam").onchange=drawScope;
 function gridView(){
  const img=$("gridimage"),on=gridEnabled&&$("gridbox").open&&!document.hidden;
+ const analyze=on&&$("scope").open;
+ if(!analyze){clearInterval(scopeTimer);scopeTimer=null;$("scopePlots").hidden=true;$("scopeInfo").textContent=gridEnabled?"":"Aktivera webbvideo under Layout och utgångar."}
+ else if(!scopeTimer){drawScope();scopeTimer=setInterval(drawScope,250)}
  img.hidden=$("gridfull").hidden=!on;
  if(!on)img.removeAttribute("src");
  else if(!img.hasAttribute("src"))img.src="/multiview.mjpg?t="+Date.now()
@@ -602,7 +671,7 @@ async function gridStatus(){
   for(const k of ["layout","height","fps","mbps"])$("g"+k).value=c[k];
   gridOptions(c.slots.length?c.slots:cams.map(x=>x.id));gridReady=true;$("gridsave").disabled=false;
  }else if(keys!==gridKeys)gridOptions(chosenSlots());
- gridKeys=keys;gridEnabled=m.ready&&c.web;
+ gridKeys=keys;gridEnabled=m.ready&&c.web;scopeLive=m.live;scopeOptions(c);
  const show=x=>Object.entries(x).map(([k,v])=>k+" "+v+(typeof v==="number"?" fps":"")).join("  ·  ");
  $("gridbrief").textContent=m.ready?(show(m.status)||"Av · välj kameror och utgångar"):"Installera Pillow enligt MULTIVIEW.md";
  $("quality").replaceChildren();

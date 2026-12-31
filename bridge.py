@@ -108,6 +108,18 @@ def load_config(path):
 
 
 def save_config(path, data):
+    if not path.name.endswith(".capacity.json") and path.is_file():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pass  # Keep the last readable backup during recovery.
+        else:
+            if previous != data:
+                _write_json(path.with_name(path.name + ".bak"), previous)
+    _write_json(path, data)
+
+
+def _write_json(path, data):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=".cameras-", dir=path.parent)
     try:
@@ -797,6 +809,7 @@ class Handler(BaseHTTPRequestHandler):
                 g=m.grid
                 addr=m.bind if m.bind!="0.0.0.0" else relay.local_ip(m.controller)
                 self.reply(200,dict(cfg=m.gridcfg,ndi_ready=m.ndi_ready,ready=multiview.Image is not None,status=g.status.copy(),
+                                    live=[k for k,owner in g.owners.items() if time.monotonic()-g.frames.get(owner,(-10,))[0]<2],
                                     errors=g.errors.copy(),rates=g.rates.copy(),routes=g.routes.copy(),skipped=g.skipped.copy(),gaps=g.gaps.copy(),overruns=g.overruns,url=f"rtsp://{addr}:8554/multiview"))
         elif self.path.startswith("/multiview.mjpg"):
             g=self.server.manager.grid
