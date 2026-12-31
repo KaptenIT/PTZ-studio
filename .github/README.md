@@ -1,6 +1,6 @@
 # PTZ Studio
 
-[Senaste version 4.3](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.3) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.3/START.md)
+[Senaste version 4.4](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.4) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.4/START.md)
 
 Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på föregående version.
 
@@ -15,6 +15,8 @@ Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på f�
 ![Kapacitetstest med mätvärden per profil](https://raw.githubusercontent.com/KaptenIT/PTZ-studio/version/4.3/docs/kapacitet.png)
 
 ## Versioner
+
+- [PTZ Studio 4.4 – Vitbalans via VAPIX och VISCA-svar](https://github.com/KaptenIT/PTZ-studio/tree/version/4.4)
 
 - [PTZ Studio 4.3 – Valfritt NDI och separat SDK-installation](https://github.com/KaptenIT/PTZ-studio/tree/version/4.3)
 - [PTZ Studio 4.2 – Valbara PTZ-protokoll och kapacitetstest](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.2)
