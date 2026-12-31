@@ -2,6 +2,27 @@
 import json, os, platform, shutil, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
+import ipaddress, secrets, base64, re
+from urllib.request import build_opener, ProxyHandler, Request
+
+def access(data, previous):
+    auth=data.get('auth')
+    user=data.get('user','')
+    password=data.get('password') or previous.get('password','')
+    ips=data.get('ips')
+    if type(auth)!=bool or not isinstance(ips,list) or not 1<=len(ips)<=64:
+        raise ValueError('Ange minst en tillåten IPv4-adress eller ett subnät.')
+    try:
+        nets=list(dict.fromkeys(str(ipaddress.IPv4Network(x.strip(),strict=True)) if '/' in x else
+                                str(ipaddress.IPv4Address(x.strip())) for x in ips))
+    except (TypeError,AttributeError,ValueError):
+        raise ValueError('Ogiltig adress. Exempel 192.168.2.78 eller 192.168.2.0/24.')
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,48}',user) or user.lower() in ('any','studio-api'):
+        raise ValueError('Välj användarnamn med bokstäver a–z, siffror, punkt, bindestreck eller understreck.')
+    if (auth or password) and (not isinstance(password,str) or not 1<=len(password)<=128 or not password.isascii() or not password.isprintable() or password.startswith(('sha256:','argon2:'))):
+        raise ValueError('Ange ett lösenord med 1–128 skrivbara ASCII-tecken.')
+    return dict(auth=auth,user=user,password=password,ips=nets)
+
 ROOT = Path(__file__).resolve().parent
 
 def local_ip(controller):
@@ -28,6 +49,10 @@ def publish(folder, name):
 class Relay:
     def __init__(self, controller):
         self.controller=controller
+        self.policy=dict(auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
+        self.token=secrets.token_hex(24)
+        self.counts=None
+        self.http=build_opener(ProxyHandler({}))
         self.inputs={}
         self.rev={}
         self.state='Av'
@@ -56,12 +81,19 @@ class Relay:
             if row!=self.inputs.get(key):
                 self.rev[key]=self.rev.get(key,0)+1
         self.write('inputs.json',inputs)
-        users=[dict(user='any',ips=['127.0.0.1'],permissions=[dict(action='publish'),dict(action='read')]),
-               dict(user='any',ips=[self.controller],permissions=[dict(action='read')])]
+        a=self.policy
+        users=[dict(user='any',ips=['127.0.0.1'],permissions=[dict(action='publish')]),
+               dict(user='studio-api',ips=['127.0.0.1'],permissions=[dict(action='api')],**{'pass':self.token}),
+               dict(user=a['user'] if a['auth'] else 'any',ips=a['ips'],permissions=[dict(action='read')],
+                    **{'pass':a['password'] if a['auth'] else ''})]
         paths={k:dict(runOnDemand=f'python3 relay.py {k} {self.rev[k]}',
                       runOnDemandCloseAfter='5s',runOnDemandStartTimeout='18s',
                       overridePublisher=False) for k in inputs}
-        self.write('server.yml',dict(rtspAddress='0.0.0.0:8554',rtspTransports=['tcp','udp'],
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            if not self.child:
+                self.api='127.0.0.1:'+str(sock.getsockname()[1])
+        self.write('server.yml',dict(api=True,apiAddress=self.api,rtspAddress='0.0.0.0:8554',rtspTransports=['tcp','udp'],
                     rtpAddress='0.0.0.0:8000',rtcpAddress='0.0.0.0:8001',
                     rtmp=False,hls=False,webrtc=False,srt=False,authInternalUsers=users,paths=paths))
         self.inputs=inputs
@@ -69,6 +101,15 @@ class Relay:
             self.stop.clear()
             self.child=threading.Thread(target=self.monitor,daemon=True)
             self.child.start()
+
+    def read_counts(self):
+        cred=base64.b64encode(('studio-api:'+self.token).encode()).decode()
+        req=Request('http://'+self.api+'/v3/paths/list',headers={'Authorization':'Basic '+cred})
+        try:
+            with self.http.open(req,timeout=.4) as res:
+                self.counts={item['name']:len(item.get('readers') or []) for item in json.load(res)['items']}
+        except (OSError,ValueError,TypeError,KeyError):
+            self.counts=None
 
     def monitor(self):
         binary=ROOT/'mediamtx' if platform.machine()=='x86_64' else Path(shutil.which('mediamtx') or '/usr/bin/mediamtx')
@@ -81,6 +122,7 @@ class Relay:
                        env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True) as proc:
                     while not self.stop.wait(.5) and proc.poll() is None:
                         self.state='Server igång'
+                        self.read_counts()
                     if self.stop.is_set():
                         if proc.poll() is None:
                             proc.send_signal(2)
@@ -90,10 +132,13 @@ class Relay:
                 self.state='Kontrollera portarna 8554, 8000 och 8001'
             except OSError:
                 self.state='Kunde inte starta MediaMTX'
+            self.counts=None
             self.stop.wait(5)
 
     def close(self):
         self.stop.set()
+        self.inputs={}
+        self.counts=None
         if self.child:
             self.child.join()
             self.child=None

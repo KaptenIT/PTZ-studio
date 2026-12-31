@@ -408,6 +408,9 @@ class Manager:
         self.cameras = load_config(path)
         control.check(self.cameras)
         self.proxy = relay.Relay(controller)
+        self.accessfile=path.with_suffix(".rtsp.json")
+        if self.accessfile.exists():
+            self.proxy.policy=relay.access(json.loads(self.accessfile.read_text()),{})
         self.proxy.sync(self.cameras)
         self.streams = {}
         for key, config in self.cameras.items():
@@ -416,9 +419,19 @@ class Manager:
             if config["enabled"]:
                 self.streams[key] = Stream(config)
 
+    def set_access(self,data):
+        with self.lock:
+            policy=relay.access(data,self.proxy.policy)
+            save_config(self.accessfile,policy)
+            if policy!=self.proxy.policy:
+                self.proxy.close()
+                self.proxy.policy=policy
+                self.proxy.sync(self.cameras)
+
     def network(self):
         with self.lock:
-            return dict(addresses=control.interfaces(), choice=self.choice, active=self.bind,
+            return dict(access={k:v for k,v in self.proxy.policy.items() if k!='password'},
+                        has_password=bool(self.proxy.policy['password']),addresses=control.interfaces(), choice=self.choice, active=self.bind,
                         auto=relay.local_ip(self.controller), controller=self.controller)
 
     def set_network(self, choice):
@@ -452,6 +465,8 @@ class Manager:
                             {"state": "stopped", "message": "Stoppad", "retries": 0})
                 if cfg["relay"] != "off":
                     host = self.bind if self.bind != "0.0.0.0" else relay.local_ip(self.controller)
+                    counts=self.proxy.counts
+                    safe['readers']=counts.get('cam'+str(cfg['ptz']),0) if counts is not None else None
                     safe.update(proxy_url=f"rtsp://{host}:8554/cam{cfg['ptz']}", proxy_state=self.proxy.state)
                 listener = self.listeners.get(key)
                 safe.update(bind=self.bind, controller=self.controller)
@@ -598,6 +613,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("Ogiltig förfrågan.")
+            if req.get("action") == "access":
+                self.server.manager.set_access(req)
+                return self.reply(200, {"ok": True})
             if req.get("action") == "network":
                 self.server.manager.set_network(req["bind"])
                 return self.reply(200, {"ok": True})

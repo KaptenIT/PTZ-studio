@@ -13,10 +13,30 @@ with tempfile.TemporaryDirectory() as d:
         for mode,width in [('copy',640),('720p',1280)]:
             r.sync({'a':dict(url=src,transport='tcp',relay=mode,ptz=1)})
             time.sleep(1.3)
+            print("Readers",r.counts,flush=True)
             print(r.state,flush=True)
             data=sp.check_output('ffprobe -v error -analyzeduration 500000 -rtsp_transport tcp -show_entries stream=codec_name,width,height,profile,r_frame_rate -of json rtsp://127.0.0.1:8554/cam1'.split(),timeout=23)
             print(data,flush=True)
             assert json.loads(data)['streams'][0]['width']==width
+        for auth in [False,True]:
+            if auth:
+                r.close()
+                r.policy.update(auth=True,user="test",password="demo123")
+                r.sync({'a':dict(url=src,transport='tcp',relay='copy',ptz=1)})
+                time.sleep(1)
+                denied=sp.run("ffprobe -v error -rtsp_transport tcp rtsp://127.0.0.1:8554/cam1".split(),capture_output=True,timeout=10)
+                assert b'401' in denied.stderr,denied.stderr
+            prefix="test:demo123@" if auth else ""
+            reader=sp.Popen(("ffmpeg -v error -rtsp_transport tcp -i rtsp://"+prefix+"127.0.0.1:8554/cam1 -f null -").split())
+            try:
+                for _ in range(60):
+                    if (r.counts or {}).get('cam1')==1: break
+                    time.sleep(.2)
+                print('auth',auth,'readers',r.counts,flush=True)
+                assert r.counts['cam1']==1
+            finally:
+                reader.kill()
+                reader.wait()
     finally:
         r.close()
         cam.terminate()

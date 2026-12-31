@@ -1,6 +1,13 @@
-# PTZ Studio 3.2 • RTSP till IRIZ
+# PTZ Studio 3.3 • RTSP till IRIZ
 
-## Från installerad 3.0 eller 3.1 på Linux x86-64
+## RTSP-åtkomst i 3.3
+
+Efter uppdatering, öppna RTSP-åtkomst under nätverksinställningarna. Standard är inloggning av och tillåtna adresser 127.0.0.1, kontrollerns IP och 192.168.2.78. Anpassa listan till aktuella adresser. Om du tidigare redigerade relay.py manuellt ersätts ändringarna. Vill du tillåta båda näten, lägg till 192.168.2.0/24 och 192.168.9.0/24. Behåll 127.0.0.1 för lokal provning.
+
+Med inloggning på måste även tillåtna klienter ange det gemensamma proxykontot. Aktivera RTSP Auth i IRIZ och uppdatera uppgifterna där. Tomt lösenordsfält behåller det sparade lösenordet även efter avstängning. Uppgifterna lagras i klartext i cameras.rtsp.json med filrättighet 600. Använd ett separat lösenord på ett betrott nät. Ändrad åtkomst startar om proxyn och avbryter pågående proxyvisning.
+
+Kopiera RTSP-adress på kamerakortet ger länken utan inloggningsuppgifter. Antalet visar aktiva läsarsessioner, inte unika enheter. Panelen uppdateras ungefär varannan sekund. MediaMTX:s statistik-API använder en dynamisk lokal port med separat automatisk autentisering.
+## Från installerad 3.0–3.2 på Linux x86-64
 
 Packa upp och öppna katalogen PTZ-Studio. Kör som samma användare som tidigare.
 
@@ -15,11 +22,11 @@ Vid manuell körning använder du Ctrl+C och sedan ~/.local/bin/ptz-studio serve
 
 Klicka Ändra på Kamera-1. Behåll den ursprungliga Axis-adressen med kamerakontot i RTSP-adress. Välj IRIZ-kanal 1 och RTSP-proxy. Prova först vidarebefordran, därefter H.264 Baseline 720p25 om IRIZ kräver lägre upplösning. Spara. Proxyn kräver en tilldelad IRIZ-kanal, är av från början och påverkar inte NDI-inställningarna. Omkodning använder CPU och FFmpeg med libx264. Kopieringsläget behåller videokodningen. Båda lägena tar bort ljud och öppnar en extra session mot kameran vid visning. Den stängs efter cirka fem sekunder utan tittare.
 
-På IRIZ väljer du VISCAIP, LAN, Payload ON, serverns IP, UDP 52381, SP RTSP och RTSP Auth OFF. Använd adressen på kamerakortet, exempelvis rtsp://192.168.9.194:8554/cam1. Byt port och sökväg för nästa kamera, exempelvis 52382 och /cam2. Välj TCP för RTSP om möjligt. Ge första bilden några sekunder. Server igång visar att MediaMTX-processen körs. Det bekräftar inte bild i IRIZ.
+På IRIZ väljer du VISCAIP, LAN, Payload ON, serverns IP, UDP 52381, SP RTSP och RTSP Auth OFF vid avstängd inloggning. Använd adressen på kamerakortet, exempelvis rtsp://192.168.9.194:8554/cam1. Byt port och sökväg för nästa kamera, exempelvis 52382 och /cam2. Välj TCP för RTSP om möjligt. Ge första bilden några sekunder. Server igång visar att MediaMTX-processen körs. Det bekräftar inte bild i IRIZ.
 
 ## Åtkomst och felsökning
 
-MediaMTX lyssnar på alla IPv4-kort för lokal publicering och läsning från kontrollern. Läsning tillåts endast från 127.0.0.1 och den konfigurerade kontrollerns IP (standard 192.168.2.119). Begränsa också brandväggen till IRIZ. Använd betrott LAN utan portvidarebefordran. RTSP är okrypterat. Öppna TCP 8554, UDP 52381–52390 för styrning samt UDP 8000/8001 om RTP över UDP används. Inga andra processer får använda dessa serverportar. Lokal kontroll på servern, förutsatt att kanal 1 har aktiverad proxy
+MediaMTX lyssnar på alla IPv4-kort för lokal publicering och läsning från kontrollern. Läsning följer den sparade listan i panelen. Begränsa också brandväggen till IRIZ. Använd betrott LAN utan portvidarebefordran. RTSP är okrypterat. Öppna TCP 8554, UDP 52381–52390 för styrning samt UDP 8000/8001 om RTP över UDP används. Inga andra processer får använda dessa serverportar. Lokal kontroll på servern, förutsatt att kanal 1 har aktiverad proxy
 
     ffprobe -hide_banner -rtsp_transport tcp rtsp://127.0.0.1:8554/cam1
 

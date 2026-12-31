@@ -1,4 +1,4 @@
-# PTZ Studio 3.2 • Linux
+# PTZ Studio 3.3 • Linux
 
 En webbpanel för IRIZ och RTSP till NDI High Bandwidth. Installationen har egna sökvägar. Originalprogrammen finns kvar. Kör som samma vanliga användare som tidigare.
 
