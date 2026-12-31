@@ -1,5 +1,10 @@
-# PTZ Studio 3.4 • RTSP till IRIZ
+# PTZ Studio 3.5 • RTSP till IRIZ
 
+## Kontrollera fokus
+
+Läs fokus på kamerakortet visar en ögonblicksbild av fokus, autofokus och zoom. Jämför värdet före och efter en liten vridning i varje riktning vid samma zoom. Testa på ett kontrastrikt motiv. Reglaget för manuell fokus stänger av autofokus. Aktivera AF på IRIZ efter testet om du vill återgå till automatik.
+
+Under Ändra är kontinuerlig fokus förvald. Steg 40 använder relativ VAPIX-fokus per mottaget rörelsekommando. Om det går för snabbt välj 10, om det går för långsamt välj 100. Omvänd riktning byter tecken. Steg kräver stöd för rfocus och kan ge en enda förflyttning om kontrollern bara skickar ett startkommando. Byt läge i vila, eftersom kanalens VISCA-lyssnare startas om.
 ## Svart bild på IRIZ med 720p25
 
 Efter uppdatering, öppna Ändra på Kamera-1. Välj IRIZ Safe 640×360 i 25 fps och spara. Välj om kameran på kontrollern. Behåll rtsp://192.168.2.124:8554/cam1 om detta fortfarande är serverns adress. Ändra bara en inställning åt gången. Prova sedan IRIZ Low 640×360 i 15 fps och Legacy 640×480 i 25 fps. Legacy lägger till svarta fält för att behålla proportionerna. Alla omkodade profiler har H.264 Constrained Baseline, YUV420p, inga B-bilder och korta nyckelbildsintervall. FFmpeg konfigureras med repeat-headers och aud. Vidarebefordran behåller källans video.
@@ -14,7 +19,7 @@ Efter uppdatering, öppna RTSP-åtkomst under nätverksinställningarna. Standar
 Med inloggning på måste även tillåtna klienter ange det gemensamma proxykontot. Aktivera RTSP Auth i IRIZ och uppdatera uppgifterna där. Tomt lösenordsfält behåller det sparade lösenordet även efter avstängning. Uppgifterna lagras i klartext i cameras.rtsp.json med filrättighet 600. Använd ett separat lösenord på ett betrott nät. Ändrad åtkomst startar om proxyn och avbryter pågående proxyvisning.
 
 Kopiera RTSP-adress på kamerakortet ger länken utan inloggningsuppgifter. Antalet visar aktiva läsarsessioner, inte unika enheter. Panelen uppdateras ungefär varannan sekund. MediaMTX:s statistik-API använder en dynamisk lokal port med separat automatisk autentisering.
-## Från installerad 3.0–3.3 på Linux x86-64
+## Från installerad 3.0–3.4 på Linux x86-64
 
 Packa upp och öppna katalogen PTZ-Studio. Kör som samma användare som tidigare.
 

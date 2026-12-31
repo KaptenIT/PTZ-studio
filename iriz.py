@@ -168,6 +168,12 @@ class Bridge:
     def __init__(self,cam,timeout):
         self.cam,self.timeout=cam,timeout
         self.running={}
+        self.focus_step=0
+        self.manual_until=0
+
+    def stop_focus(self):
+        if 'continuousfocusmove' in self.running:
+            self.drive('continuousfocusmove',0)
 
     def drive(self,key,value):
         stop='0,0' if key=='continuouspantiltmove' else '0'
@@ -244,20 +250,34 @@ class Bridge:
             val,=p
             require(val in (0,2,3) or 32<=val<=39 or 48<=val<=55)
             speed=0 if val==0 else (50 if val<4 else round(((val&7)+1)*12.5))*(-1 if val==3 or val>=48 else 1)
+            if op==8 and self.focus_step:
+                if not speed:
+                    return
+                if time.monotonic() >= self.manual_until:
+                    c.ptz(autofocus='off')
+                delta=round(self.focus_step*speed/50)
+                c.ptz(rfocus=delta)
+                self.manual_until=time.monotonic()+.75
+                return
             if op==8 and speed and 'continuousfocusmove' not in self.running:
                 c.ptz(autofocus='off')
             self.drive('continuouszoommove' if op==7 else 'continuousfocusmove',speed)
         elif op in (0x47,0x48):
             n=number(p)
             if op==0x48:
+                self.stop_focus()
                 c.ptz(autofocus='off')
             c.lens('Zoom' if op==0x47 else 'Focus',n)
         elif op==0x38:
             val,=p
+            self.stop_focus()
+            self.manual_until=0
             if val==16:
                 val=3 if c.ptz(query='position')['autofocus']=='on' else 2
             c.ptz(autofocus={2:'on',3:'off'}[val])
         elif op==0x18 and p==b'\x01':
+            self.stop_focus()
+            self.manual_until=0
             c.ptz(autofocus='on')
             time.sleep(.45)
             c.ptz(autofocus='off')
