@@ -68,3 +68,14 @@ class Listener:
     def stop(self):
         self.w.stop.set()
         self.thread.join()
+
+def interfaces():
+    """Enumerate local Linux IPv4 addresses, including secondary addresses."""
+    import subprocess, json, shutil
+    cmd = shutil.which('ip') or '/usr/sbin/ip'
+    try:
+        data=json.loads(subprocess.check_output([cmd,'-j','-4','addr','show','up'],timeout=3))
+        return {a['local']:dev['ifname'] for dev in data for a in dev.get('addr_info',[])
+                if a['family']=='inet' and not a['local'].startswith('127.')}
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {}
