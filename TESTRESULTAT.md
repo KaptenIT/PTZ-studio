@@ -1,47 +1,34 @@
-# PTZ Studio 4.0 · tio samtidiga RTSP-källor
+# PTZ Studio 4.1 · samtidig multiview och IRIZ
 
-Linux x86-64 med en CPU-kvot på två kärnor och 8 GiB minnesgräns. FFmpeg 7.1.5 och MediaMTX. Tio publicerare spelade samma sex sekunder långa, förkodade rörliga testmönster i en slinga som separata RTSP-strömmar cam1–cam10 över lokal TCP. H.264 Main för 1080p50 och 720p25, Baseline för 360p25. Ingen ljudkanal. Inga fysiska kameror, IRIZ-skärmar eller NDI-sändare.
+Tio separata lokala RTSP-källor cam1–cam10 spelade upp samma rörliga H.264 Baseline-testmönster med 640×360, 25 fps och cirka 1 Mbit/s via TCP. Multivyn sändes via RTSP i 1280×720 med layout 4×3, målfrekvens 25 fps, produktionsläge, Spara CPU och viloläge. Alla kameror använde delad ingång. Mottagarna var FFmpeg-processer som räknade mottagna videopaket. Testmiljön hade en Linux-kvot på två CPU-kärnor, 8 GiB minnesgräns, FFmpeg 7.1.5 och MediaMTX 1.12.3.
 
-Varje körning hade cirka tio sekunders uppvärmning efter anslutning och därefter cirka 15 sekunders mätning. Mottagarna räknade videopaket med FFmpeg i kopieringsläge. Avläsningarna uppdaterades var 250 ms, vilket kan ge mindre avvikelser från 25 fps. Högre värden kan även bero på att tidigare buffrade bilder lästes ikapp. CPU inkluderar källor, mottagare, servrar och övrigt arbete i samma container. 100 % avser hela kvoten.
+| Test med samtidig multiview | IRIZ i snitt per mottagare | Mottagen multiview | CPU av två kärnor |
+|---|---:|---:|---:|
+| En aktiv Snabb 360p | 24,7 fps | 22,9 fps | 84 % |
+| Tio utan omkodning | 24,85 fps | 22,1 fps | 89,5 % |
+| Tio aktiva Snabb 360p | 23,42 fps | 2,6 fps | 100 % |
 
-## Tio separata mottagare
+Tio samtidiga omkodningar mättade servern. På denna maskin var en aktiv omkodning betydligt bättre för multivyn. Använd direkt vidarebefordran bara om kontrollern godtar kamerans eget format. Även vid en aktiv omkodning låg mottagen multiview under 25 fps.
 
-Snabb-profilerna kodar om till Baseline 25 fps. Kopiering bevarar insignalen.
+## Mottagen bildtakt per sekund
 
-| In | Ut | Medel fps | Min–max | CPU |
-|---|---|---:|---:|---:|
-| 1080p50 | Snabb 360p | 6,0 | 5,1–6,9 | 100,0 % |
-| 720p25 | Snabb 360p | 17,8 | 14,4–25,7 | 100,0 % |
-| 720p25 | Snabb 720p | 15,4 | 14,4–17,1 | 100,0 % |
-| 360p25 | Kopiering | 24,9 | 24,5–25,1 | 32,5 % |
-| 360p25 | Snabb 360p | 25,0 | 24,6–25,3 | 82,0 % |
+| Kanal | Utan omkodning | Snabb 360p |
+|---|---:|---:|
+| cam1 | 23,4 | 23,7 |
+| cam2 | 26,1 | 23,1 |
+| cam3 | 25,6 | 22,9 |
+| cam4 | 26,2 | 23,4 |
+| cam5 | 24,1 | 21,6 |
+| cam6 | 25,6 | 21,8 |
+| cam7 | 24,1 | 24,8 |
+| cam8 | 24,6 | 23,6 |
+| cam9 | 23,2 | 24,3 |
+| cam10 | 25,6 | 25,0 |
 
-### Mottagen bildtakt per kanal
+## Delning och vila
 
-| Kanal | 1080p50 → Snabb 360p | 720p25 → Snabb 360p | 720p25 → Snabb 720p | 360p25 → Kopiering | 360p25 → Snabb 360p |
-|---|---:|---:|---:|---:|---:|
-| cam1 | 6,1 | 14,8 | 17,0 | 25,1 | 24,6 |
-| cam2 | 6,3 | 18,5 | 17,1 | 25,0 | 25,0 |
-| cam3 | 5,1 | 24,5 | 14,4 | 24,9 | 25,0 |
-| cam4 | 6,9 | 14,8 | 14,4 | 25,0 | 24,7 |
-| cam5 | 5,4 | 14,8 | 14,8 | 24,5 | 25,0 |
-| cam6 | 6,0 | 25,7 | 15,6 | 25,1 | 25,0 |
-| cam7 | 6,1 | 18,6 | 14,4 | 25,0 | 25,0 |
-| cam8 | 6,1 | 14,4 | 16,3 | 25,0 | 24,9 |
-| cam9 | 5,6 | 14,8 | 14,4 | 24,9 | 25,3 |
-| cam10 | 6,5 | 17,0 | 15,4 | 25,0 | 25,3 |
+I alla tre körningarna rapporterade källservern noll läsare före start, en läsare per källa när multivyn startat och fortfarande en per källa när IRIZ-mottagarna var igång. Vid kontroll 14 sekunder efter att samtliga mottagare stängts var antalet läsare åter noll för varje källa och multivyn hade inga kvarvarande videoprocesser.
 
-## Multiview med tio ingångar
+## Begränsningar
 
-Separata körningar med tio ingångar, en 4×3-mosaik i 1280×720 och en mottagare. Målet var 25 fps. Inga parallella IRIZ-omkodningar i dessa körningar. Utgående fps är mottagarens mätning. Ingångarnas fps är medelvärdet av fem stickprov per källa i multivyn.
-
-| In | Antal med bild | In per källa, medel | Ut fps | CPU |
-|---|---:|---:|---:|---:|
-| 1080p50 | 10 | 10,0 | 6,0 | 100,0 % |
-| 720p25 | 10 | 19,0 | 4,5 | 100,0 % |
-| 360p25 | 10 | 25,0 | 18,2 | 96,5 % |
-| 360p25 · Spara CPU | 10 | 25,1 | 23,4 | 79,5 % |
-
-Spara CPU testades med samma 360p25-källor och snabbare RTSP-kodning. Källorna var redan lågupplösta. Automatisk profilförhandling med Axis har inte testats.
-
-Två inledande anslutningar till multivyn gav HTTP 404 vid för tidig anslutning. Tabellen använder omkörningar där mottagaren väntade på publiceringen. Rådata innehåller även de två försöken. Mätningen avser genomströmning under kort belastning. Den mäter varken långsiktig stabilitet eller total fördröjning till en fysisk bildskärm.
+Cirka 16 sekunders mätning per körning efter uppvärmning. Källor, mottagare och PTZ Studio delade CPU-kvot. Uppvärmningen var 10 sekunder vid kopiering och 17 sekunder vid omkodning. Räknarna uppdaterades var 250 ms. I kopieringstestet anslöt vissa mottagare sent och läste ikapp buffrad video, vilket kan ge över 25 fps. Resultaten gäller dessa korta lokala körningar och fastställer inte långsiktig kapacitet eller fördröjning till IRIZ-skärmen. SDI, fysiska kontrollrar, kameror, GPU-avkodning och riktiga NDI-mottagare ingick inte.

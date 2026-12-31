@@ -69,14 +69,21 @@ def validated(data):
     substream=data.get("substream","") if mode!="off" else ""
     if not isinstance(substream,str): raise ValueError("Ogiltig delström")
     relay.proxy_source(url,substream)
+    gpu=data.get('gpu','cpu')
+    feed=data.get('feed','auto')
+    standby=data.get('standby',False)
+    if gpu not in relay.DECODERS or type(standby)!=bool or feed not in ('auto','main','shared','640x360','1280x720'):
+        raise ValueError('Kontrollera videoprofilen.')
+    if feed=='shared' and mode=='off': raise ValueError('Delad bild kräver en aktiv IRIZ-proxy.')
+    if feed in ('640x360','1280x720'): relay.proxy_source(url,feed)
     step=data.get("focus_step",0)
     if type(step)!=int or step not in (0,10,40,100,-10,-40,-100):
         raise ValueError("Ogiltigt fokussteg")
     vmix=data.get("vmix",0)
     if type(vmix)!=int or not 0<=vmix<=1000:
         raise ValueError("Ogiltigt vMix-ingångsnummer")
-    return dict(substream=substream,vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
-                fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", True))
+    return dict(feed=feed,gpu=gpu,standby=standby,substream=substream,vmix=vmix,focus_step=step,relay=mode, ptz=slot, name=name, url=url, transport=transport, resolution=resolution,
+                fps=fps, audio=data.get("audio", True), enabled=data.get("enabled", False))
 
 
 def load_config(path):
@@ -91,7 +98,7 @@ def load_config(path):
     for key, value in data.items():
         if not ID.fullmatch(key):
             raise ValueError("Ogiltigt kamera-ID.")
-        c = validated(value)
+        c = validated({"enabled":True,**value})
         if c["name"].casefold() in seen:
             raise ValueError("Dubbla NDI-namn i konfigurationen.")
         seen.add(c["name"].casefold())
@@ -132,6 +139,13 @@ class NDI:
             fn.argtypes, fn.restype = args, rest
         if not self.lib.bridge_init():
             raise RuntimeError("NDI SDK kunde inte initieras (kontrollera SDK och CPU).")
+
+    def receivers(self,sender):
+        fn=getattr(self.lib,'NDIlib_send_get_no_connections',None)
+        if fn is None: return None
+        fn.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
+        fn.restype=ctypes.c_int
+        return fn(sender,0)
 
     def close(self):
         self.lib.bridge_shutdown()
@@ -205,7 +219,7 @@ def ffmpeg_command(config, w, h, rate, audio_fd=None):
     if audio_fd is not None:
         cmd += ["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000",
                 "-c:a", "pcm_f32le", "-f", "f32le", f"pipe:{audio_fd}"]
-    return cmd
+    return relay.accelerated(cmd,config.get("gpu","cpu"))
 
 
 def read_exact(file, buf):
@@ -268,13 +282,28 @@ class FrameTap:
                 finally: self.active=False
 
 def worker(config,tap_path=None):
-    emit(state="connecting", message="Ansluter till RTSP…")
-    w, h, rate, audio = probe(config)
     ndi = NDI()
     sender = ndi.lib.bridge_create(config["name"].encode())
     if not sender:
         ndi.close()
         raise RuntimeError("NDI-källan kunde inte skapas.")
+    try:
+        if config.get('standby'):
+            os.nice(4)
+        while True:
+            while config.get('standby') and ndi.receivers(sender)==0:
+                emit(state='idle',message='NDI vilar · väntar på mottagare',actual_fps=None,frames=0)
+                time.sleep(1)
+            emit(state="connecting",message="Ansluter till RTSP…")
+            send_camera(config,tap_path,ndi,sender)
+    finally:
+        ndi.lib.bridge_destroy(sender)
+        ndi.close()
+
+
+def send_camera(config,tap_path,ndi,sender):
+    w,h,rate,audio=probe(config)
+    tap=None
     proc = None
     audio_thread = None
     audio_error = threading.Event()
@@ -312,7 +341,7 @@ def worker(config,tap_path=None):
         buf = bytearray(w * h * 2)
         cbuf = (ctypes.c_ubyte * len(buf)).from_buffer(buf)
         total = count = 0
-        since = time.monotonic()
+        since = last_reader = time.monotonic()
         while read_exact(proc.stdout, buf):
             if audio_error.is_set():
                 raise RuntimeError("Ljudströmmen kunde inte skickas.")
@@ -323,6 +352,9 @@ def worker(config,tap_path=None):
             count += 1
             now = time.monotonic()
             if total == 1 or now - since >= 2:
+                if config.get('standby'):
+                    if ndi.receivers(sender)!=0: last_reader=now
+                    elif now-last_reader>=8: return
                 fps_actual = None if total == 1 else round(count / (now - since), 1)
                 emit(state="live", message="Skickar NDI", width=w, height=h,
                      target_fps=str(rate), actual_fps=fps_actual, audio=audio, frames=total)
@@ -348,8 +380,11 @@ def worker(config,tap_path=None):
                 os._exit(1)
         elif ar is not None:
             os.close(ar)
-        ndi.lib.bridge_destroy(sender)
-        ndi.close()
+        if tap:
+            try: tap.server.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            tap.server.close()
+            Path(tap_path).unlink(missing_ok=True)
 
 
 def kill_group(proc):
@@ -477,6 +512,8 @@ class Manager:
         control.check(self.cameras)
         self.vmfile=path.with_suffix(".vmix.json")
         self.monitor=production.Monitor()
+        self.monitor.gpu_status={}
+        self.gpu_pending=set()
         if self.vmfile.exists():
             self.monitor.host=json.loads(self.vmfile.read_text())["host"]
         self.tally=tally.Hub(path.with_suffix(".tally.json"),self.monitor,self.cameras,save_config)
@@ -485,7 +522,7 @@ class Manager:
         if self.accessfile.exists():
             self.proxy.policy=relay.access(json.loads(self.accessfile.read_text()),{})
         self.gridfile=path.with_suffix(".grid.json")
-        self.gridcfg=json.loads(self.gridfile.read_text()) if self.gridfile.exists() else multiview.DEFAULT.copy()
+        self.gridcfg={**multiview.DEFAULT,**(json.loads(self.gridfile.read_text()) if self.gridfile.exists() else {})}
         self.grid=None
         self.streams = {}
         self.monitor.streams=self.streams
@@ -496,8 +533,19 @@ class Manager:
             if config["enabled"]:
                 self.streams[key] = Stream(config)
 
+    def check_gpu(self):
+        for mode in {c.get("gpu","cpu") for c in self.cameras.values()}-{"cpu"}-self.gpu_pending:
+            def check(option):
+                flags=relay.decoder(option)
+                self.monitor.gpu_status[option]=' '.join(flags[1::2]) if flags else 'CPU · GPU-test misslyckades'
+            self.gpu_pending.add(mode)
+            threading.Thread(target=check,args=(mode,),daemon=True).start()
+
     def restart_grid(self):
+        self.check_gpu()
         if self.grid: self.grid.close()
+        self.monitor.proxy=self.proxy
+        self.proxy.sleep_grid=self.gridcfg.get('sleep',False)
         self.proxy.multiview=self.gridcfg["rtsp"] and multiview.Image is not None
         self.proxy.sync(self.cameras)
         transport="udp" if self.proxy.policy["output"]=="udp" else "tcp"
@@ -553,6 +601,8 @@ class Manager:
                 safe = {k: v for k, v in cfg.items() if k != "url"}
                 safe["audio_enabled"] = safe.pop("audio")
                 safe["id"] = key
+                if cfg.get('gpu','cpu')!='cpu':
+                    safe['decoder']=self.monitor.gpu_status.get(cfg['gpu'],'Kontrollerar…')
                 safe["lamp"]=self.tally.public(key)
                 safe["source_host"] = urlsplit(cfg["url"]).hostname
                 safe.update(self.streams[key].status() if key in self.streams else
@@ -565,6 +615,7 @@ class Manager:
                     progress=self.proxy.progress.get(route)
                     if progress and time.monotonic()-progress[0]<4:
                         safe['proxy_fps'],safe['proxy_speed']=progress[2:]
+                        safe.update(self.proxy.quality.get(route,{}))
                     safe['last_session']=self.proxy.history.get(route)
                     safe['readers']=counts.get('cam'+str(cfg['ptz']),0) if counts is not None else None
                     safe.update(proxy_url=f"rtsp://{host}:8554/cam{cfg['ptz']}", proxy_state=self.proxy.state)
@@ -612,7 +663,7 @@ class Manager:
             before, after = self.cameras.get(key), new.get(key)
             ptz_change = control.signature(before) != control.signature(after)
             def video(row):
-                return {k:v for k,v in row.items() if k not in ("ptz","relay","substream","focus_step","vmix")} if row else None
+                return {k:v for k,v in row.items() if k not in ("ptz","relay","feed","substream","focus_step","vmix")} if row else None
             video_change = video(before) != video(after)
             old = self.streams.get(key) if video_change else None
             if old and not old.stop():
@@ -627,8 +678,9 @@ class Manager:
                     self.streams[key] = Stream(previous)
                 raise
             self.cameras = new
+            self.check_gpu()
             self.tally.sync(new)
-            if key in self.gridcfg["slots"] and any((before or {}).get(k)!=(after or {}).get(k) for k in ("url","name","transport","vmix")):
+            if key in self.gridcfg["slots"] and any((before or {}).get(k)!=(after or {}).get(k) for k in ("url","name","transport","vmix","feed","ptz","relay","substream","gpu")):
                 if not after:
                     self.gridcfg["slots"]=["" if k==key else k for k in self.gridcfg["slots"]]
                     save_config(self.gridfile,self.gridcfg)
@@ -701,7 +753,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorize():
             return
-        if self.path == "/":
+        if self.path in ("/","/classic"):
             self.reply(200, (ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/grid":
             m=self.server.manager
@@ -709,7 +761,7 @@ class Handler(BaseHTTPRequestHandler):
                 g=m.grid
                 addr=m.bind if m.bind!="0.0.0.0" else relay.local_ip(m.controller)
                 self.reply(200,dict(cfg=m.gridcfg,ready=multiview.Image is not None,status=g.status.copy(),
-                                    errors=g.errors.copy(),rates=g.rates.copy(),url=f"rtsp://{addr}:8554/multiview"))
+                                    errors=g.errors.copy(),rates=g.rates.copy(),routes=g.routes.copy(),skipped=g.skipped.copy(),gaps=g.gaps.copy(),overruns=g.overruns,url=f"rtsp://{addr}:8554/multiview"))
         elif self.path.startswith("/multiview.mjpg"):
             g=self.server.manager.grid
             if not g.active or not g.c['web']: return self.reply(404,{})

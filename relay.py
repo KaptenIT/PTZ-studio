@@ -2,7 +2,7 @@
 import json, os, platform, shutil, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-import ipaddress, secrets, base64, re
+import functools, ipaddress, secrets, base64, re
 from urllib.parse import urlsplit, parse_qsl, urlencode
 from urllib.request import build_opener, ProxyHandler, Request
 
@@ -18,7 +18,7 @@ def access(data, previous):
                                 str(ipaddress.IPv4Address(x.strip())) for x in ips))
     except (TypeError,AttributeError,ValueError):
         raise ValueError('Ogiltig adress. Exempel 192.168.2.78 eller 192.168.2.0/24.')
-    if not re.fullmatch(r'[A-Za-z0-9._-]{1,48}',user) or user.lower() in ('any','studio-api'):
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,48}',user) or user.lower() in ('any','studio-api','studio-local'):
         raise ValueError('Välj användarnamn med bokstäver a–z, siffror, punkt, bindestreck eller understreck.')
     if (auth or password) and (not isinstance(password,str) or not 1<=len(password)<=128 or not password.isascii() or not password.isprintable() or password.startswith(('sha256:','argon2:'))):
         raise ValueError('Ange ett lösenord med 1–128 skrivbara ASCII-tecken.')
@@ -50,6 +50,41 @@ def proxy_source(url,size):
     query.update(resolution=size,videocodec='h264',fps='25',audio='0')
     return u._replace(query=urlencode(query)).geturl()
 
+DECODERS=('cpu','auto','intel','amd','nvidia')
+
+@functools.lru_cache(maxsize=5)
+def decoder(mode):
+    """Probe a real H.264 decode once per process before using a GPU."""
+    if mode=='cpu': return ()
+    choices=[]
+    for device in sorted(Path('/dev/dri').glob('renderD*')):
+        try: vendor=Path('/sys/class/drm',device.name,'device/vendor').read_text().strip()
+        except OSError: continue
+        brand={'0x8086':'intel','0x1002':'amd'}.get(vendor)
+        if brand and mode in ('auto',brand):
+            choices.append(('-hwaccel','vaapi','-hwaccel_device',str(device)))
+    if mode in ('auto','nvidia') and Path('/dev/nvidiactl').exists():
+        choices.append(('-hwaccel','cuda'))
+    if not choices: return ()
+    base=['ffmpeg','-v','error']
+    try:
+        sample=subprocess.check_output(base+['-f','lavfi','-i','color=size=640x360','-frames:v','2',
+            '-c:v','libx264','-threads','1','-f','h264','pipe:1'],stderr=subprocess.DEVNULL,timeout=4)
+    except (OSError,subprocess.SubprocessError): return ()
+    for args in choices:
+        try:
+            subprocess.run(base+list(args)+['-f','h264','-i','pipe:0','-frames:v','1','-pix_fmt','yuv420p',
+                '-f','rawvideo','-threads','1','pipe:1'],input=sample,stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,timeout=4,check=True)
+            return args
+        except (OSError,subprocess.SubprocessError): pass
+    return ()
+
+def accelerated(args,mode):
+    flags=decoder(mode)
+    idx=args.index('-i')
+    return args[:idx]+list(flags)+args[idx:]
+
 def publish(folder, name):
     cfg = json.loads((Path(folder)/'inputs.json').read_text())[name]
     args = ['ffmpeg','-nostdin','-loglevel','error','-rtsp_transport',cfg['transport'],
@@ -75,6 +110,8 @@ def publish(folder, name):
         args[1:1]=['-filter_threads','1']
         args+=['-threads:v','1']
     args += ['-f','rtsp','-rtsp_transport',cfg['publisher'],'rtsp://127.0.0.1:8554/'+name]
+    if cfg['relay']!='copy':
+        args=accelerated(args,cfg.get('gpu','cpu'))
     (Path(folder)/(name+'.pid')).write_text(str(os.getpid()))
     try:
         fd=os.open(Path(folder)/(name+'.fifo'),os.O_WRONLY|os.O_NONBLOCK)
@@ -85,10 +122,15 @@ def publish(folder, name):
 
 class Relay:
     def __init__(self, controller):
+        self.origins={}
+        self.quality={}
         self.progress={}
         self.pipes={}
         self.pid=None
         self.multiview=False
+        self.sleep_grid=False
+        self.grid_requested=0
+        self.local_password=secrets.token_hex(18)
         self.controller=controller
         self.policy=dict(output='auto',auth=False,user='iriz',password='',ips=list(dict.fromkeys(['127.0.0.1',controller,'192.168.2.78'])))
         self.sessions={}
@@ -109,13 +151,23 @@ class Relay:
         tmp.write_text(json.dumps(data))
         tmp.replace(file)
 
+    def shared_url(self,slot):
+        return f'rtsp://studio-local:{self.local_password}@127.0.0.1:8554/shared{slot}'
+
     def sync(self, cameras):
         inputs={'cam'+str(c['ptz']):{k:c[k] for k in ('url','transport','relay')}
                 for c in cameras.values() if c['relay']!='off'}
         for c in cameras.values():
             if c['relay']!='off':
-                inputs['cam'+str(c['ptz'])]['url']=proxy_source(c['url'],c.get('substream'))
-        if self.multiview: inputs["multiview"]={}
+                item=inputs['cam'+str(c['ptz'])]
+                item['url']=proxy_source(c['url'],c.get('substream'))
+                item['gpu']=c.get('gpu','cpu')
+                if c.get('feed')=='shared':
+                    item['origin']=item['url']
+                    item['camera_transport']=item['transport']
+                    item['url']=self.shared_url(c['ptz'])
+                    item['transport']='udp' if self.policy['output']=='udp' else 'tcp'
+        if self.multiview: inputs["multiview"]=dict(idle=self.sleep_grid)
         for cfg in inputs.values():
             cfg['publisher']='udp' if self.policy['output']=='udp' else 'tcp'
         if inputs==self.inputs:
@@ -138,12 +190,17 @@ class Relay:
         a=self.policy
         users=[dict(user='any',ips=['127.0.0.1'],permissions=[dict(action='publish')]),
                dict(user='studio-api',ips=['127.0.0.1'],permissions=[dict(action='api')],**{'pass':self.token}),
-               dict(user=a['user'] if a['auth'] else 'any',ips=a['ips'],permissions=[dict(action='read')],
+               dict(user='studio-local',ips=['127.0.0.1'],permissions=[dict(action='read',path='~^shared[0-9]+$')],**{'pass':self.local_password}),
+               dict(user=a['user'] if a['auth'] else 'any',ips=a['ips'],permissions=[dict(action='read',path='~^(cam[0-9]+|multiview)$')],
                     **{'pass':a['password'] if a['auth'] else ''})]
         paths={k:dict(runOnDemand=f'python3 relay.py {k} {self.rev[k]}',
                       runOnDemandCloseAfter='5s',runOnDemandStartTimeout='18s',
                       overridePublisher=False) for k in inputs}
-        if self.multiview: paths['multiview']=dict(overridePublisher=False)
+        for key,item in inputs.items():
+            if 'origin' in item:
+                paths['shared'+key[3:]]=dict(source=item['origin'],sourceOnDemand=True,
+                    sourceOnDemandCloseAfter='3s',rtspTransport=item['camera_transport'])
+        if self.multiview and not self.sleep_grid: paths['multiview']=dict(overridePublisher=False)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0))
             if not self.child:
@@ -157,12 +214,28 @@ class Relay:
             self.child=threading.Thread(target=self.monitor,daemon=True)
             self.child.start()
 
+    def grid_active(self):
+        return time.monotonic()<self.grid_requested
+
     def read_progress(self):
+        if self.sleep_grid and self.temp:
+            try:
+                if time.time()-(Path(self.temp.name)/'grid.request').stat().st_mtime<1.5:
+                    self.grid_requested=time.monotonic()+1
+            except OSError: pass
         for name,fd in self.pipes.copy().items():
             try:
                 raw=os.read(fd,65536).decode('ascii','ignore')
                 fields=dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
-                self.progress[name]=(time.monotonic(),int(fields['frame']),float(fields['fps']),fields['speed'].strip())
+                now=time.monotonic()
+                self.progress[name]=(now,int(fields['frame']),float(fields['fps']),fields['speed'].strip())
+                if 'out_time_us' in fields:
+                    pts=int(fields['out_time_us'])/1e6
+                    base=self.origins.get(name)
+                    if not base or pts<base[1] or now-base[2]>5: base=(now-pts,pts,now)
+                    self.origins[name]=(base[0],pts,now)
+                    self.quality[name]=dict(drops=int(fields.get('drop_frames',0)),duplicates=int(fields.get('dup_frames',0)),
+                        drift=round((now-pts-base[0])*1000))
             except (OSError,ValueError,KeyError): pass
 
     def read_counts(self):
@@ -176,6 +249,7 @@ class Relay:
                 if item.get('state')!='read':
                     continue
                 name=item['path']
+                if name.startswith('shared'): continue
                 entry=dict(peer=item['remoteAddr'],transport=item.get('transport') or '?',
                            created=item['created'],sent=item.get('bytesSent',0),
                            seen=time.strftime('%H:%M:%S'))
@@ -222,10 +296,18 @@ class Relay:
         for fd in self.pipes.values(): os.close(fd)
         self.pipes.clear()
         self.progress.clear()
+        self.quality.clear()
+        self.origins.clear()
         if self.temp:
             self.temp.cleanup()
             self.temp=None
         self.state='Av'
 
 if __name__=='__main__':
-    publish(os.environ['PTZ_RELAY_HOME'],sys.argv[1])
+    if sys.argv[1]=='multiview':
+        flag=Path(os.environ['PTZ_RELAY_HOME'])/'grid.request'
+        while True:
+            flag.touch()
+            time.sleep(.5)
+    else:
+        publish(os.environ['PTZ_RELAY_HOME'],sys.argv[1])
