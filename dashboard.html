@@ -37,33 +37,39 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <button id="gridfull" hidden>Helskärm</button></div>
 <form id="gridform">
 <div class="checks"><label><input id="gweb" type="checkbox"> Webbvideo</label><label><input id="grtsp" type="checkbox"> RTSP</label><label><input id="gndi" type="checkbox"> NDI</label></div>
-<div class="formrow"><label>Layout<select id="glayout"><option>2x2</option><option>3x3</option><option>4x3</option></select></label>
+<div class="formrow"><label>Layout<select id="glayout"><option>2x2</option><option>3x3</option><option>4x3</option><option value="pv4">Preview + Program · 1 × 4</option><option value="pv8">Preview + Program · 2 × 4</option><option value="pv16">Preview + Program · 2 × 8</option></select></label>
 <label>Upplösning<select id="gheight"><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select></label>
 <label>Bildfrekvens (fps)<select id="gfps"><option>15</option><option selected>25</option><option>30</option></select></label>
 <label>RTSP (Mbit/s)<select id="gmbps"><option>2</option><option>4</option><option>6</option><option>8</option><option>12</option></select></label></div>
+<div id="busbox" hidden><div class="formrow" id="buscams"></div>
+<span class="help">Auto visar första rutan med rätt tally. Välj en fast retur för att visa mixerns färdiga bild med grafik. Nedan väljer du ingångarna rad för rad.</span></div>
 <div class="formrow" id="gridcams"></div>
 <span class="help">En extra RTSP-anslutning per vald kamera. Stäng av alla tre utgångar och spara för att stoppa multivyn.</span>
 <button id="gridsave" class="primary" disabled>Spara multiview</button><output id="gridmsg"></output>
 </form></details>
 <section class="panel" style="margin-bottom:18px"><div class="panel-heading"><h2>Systemövervakning</h2><span id="vmstate">vMix · Av</span></div>
 <div id="meters">Läser servern…</div>
-<details id="multi"><summary style="cursor:pointer;padding:15px 18px">Multiview · Axis JPEG och vMix-tally</summary>
+<details id="multi"><summary style="cursor:pointer;padding:15px 18px">Multiview · Axis JPEG och tally</summary>
 <div class="buttons" style="padding:0 12px"><button id="full">Helskärm</button></div><div id="wall"></div>
-<form id="vmform"><label for="vmhost">vMix-datorns IPv4-adress · TCP 8099</label><input id="vmhost" placeholder="Tomt stänger av tally"><span class="help">Ange sedan vMix-ingång under Ändra på varje kamera. Rött visar Program och grönt Preview.</span><button>Spara vMix</button></form></details></section>
+<form id="vmform"><label for="vmhost">vMix-datorns IPv4-adress · TCP 8099</label><input id="vmhost" placeholder="Tomt stänger av tally"><span class="help">Välj ingång på kamerakortet. Rött visar Program och grönt Preview.</span><button>Spara vMix</button></form></details></section>
 <details class="panel" style="margin-bottom:18px"><summary style="padding:16px;cursor:pointer">Tally · OBS och ATEM <span class="help" id="mixstatus"></span></summary>
 <form id="mixform"><div class="formrow"><div><label for="obsh">OBS · IPv4</label><input id="obsh"></div><div><label for="obsp">WebSocket-port</label><input type="number" min="1" max="65535" id="obsp" value="4455"></div></div>
 <label>OBS-lösenord<input type="password" autocomplete="new-password" id="obspw" placeholder="Tomt behåller sparat lösenord för samma värd"></label>
 <label>ATEM · IPv4<input id="atemh"></label><span class="help">Lämna IP tom för att koppla från. vMix ställs in i Multiview.</span><button id="mixsave" disabled>Spara anslutningar</button></form></details>
 <dialog id="lampdlg" style="background:#141f2b;color:white;max-width:min(440px,96vw);border:1px solid #425262;border-radius:16px">
 <form id="lampform"><h2 id="lamptitle"></h2>
+<label>Hämta från anslutna mixrar<select id="lpick"></select></label>
 <label>Tallykälla<select id="lsource"><option value="disabled">Avaktiverad · ta bort uppgifter</option><option value="manual">Manuell</option><option value="obs">OBS</option><option value="atem">ATEM</option><option value="vmix">vMix</option></select></label>
+<label><input type="checkbox" id="lvisual"> Endast färgramar · ingen lampstyrning</label>
 <label>Separat Axis-användare<input id="luser" autocomplete="off"></label>
 <label>Tallylösenord<input type="password" id="lpw" autocomplete="new-password" placeholder="Tomt behåller befintligt"></label>
-<label>OBS · exakt programscen<input id="lscene"></label>
-<label>ATEM · ingång 1–8<input type="number" id="linput" min="1" max="8"></label>
+<label>Följ i OBS<select id="lkind"><option value="scene">Scen</option><option value="input">Källa i aktiva scener</option></select></label>
+<label>vMix · ingång (0 följer Ändra)<input type="number" id="lnumber" min="0" max="1000"></label>
+<label>OBS · exakt namn<input id="lscene"></label>
+<label>ATEM · källnummer<input type="number" id="linput" min="0" max="65535"></label>
 <label>Fördröjning i ms<input type="number" id="ldelay" min="0" max="5000"></label>
 <label><input type="checkbox" id="linvert"> Invertera mixersignal</label>
-<span class="help">vMix använder ingången under Ändra. Vid tappad mixerkontakt begärs släckt läge. Kontot sparas lokalt i klartext.</span>
+<span class="help">Rött visar Program och grönt Preview. Vid tappad mixerkontakt begärs släckt läge. Kontot sparas lokalt i klartext.</span>
 <output id="lerror"></output><div class="buttons"><button type="button" id="lcancel">Avbryt</button><button class="primary">Spara tally</button></div></form></dialog>
 <section class="panel network">
 <div><label for="bind">Serveradress för IRIZ</label><select id="bind"></select></div>
@@ -91,7 +97,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <div><label for="fps">Bildfrekvens</label><select id="fps"><option value="auto">Automatisk</option><option>25</option><option value="30000/1001">29,97</option><option>30</option><option>50</option><option value="60000/1001">59,94</option><option>60</option></select></div>
 <div><label for="ptz">IRIZ · VISCA IP</label><select id="ptz"><option value="0">PTZ av</option></select>
 <span class="help">Axis via HTTP port 80. Använder samma IPv4-adress och konto som RTSP. PTZ kan köras med NDI avstängt.</span></div>
-<div><label for="vmix">vMix-ingång · 0 för av</label><input type="number" min="0" max="1000" id="vmix" value="0"></div>
+<div><label for="vmix">vMix-ingång · 0 för av</label><input type="number" min="0" max="1000" id="vmix" value="0" list="vmchoices"><datalist id="vmchoices"></datalist></div>
 <div><label for="focus_step">Manuell fokus via IRIZ</label><select id="focus_step"><option value="0">Kontinuerlig · som i 3.4</option><option value="10">Steg 10</option><option value="40">Steg 40</option><option value="100">Steg 100</option><option value="-10">Steg 10 · omvänd riktning</option><option value="-40">Steg 40 · omvänd riktning</option><option value="-100">Steg 100 · omvänd riktning</option></select><span class="help">Prova steg 40 om korta vridningar ger för liten rörelse.</span></div>
 <div><label for="relay">RTSP-proxy till IRIZ</label><select id="relay"><option value="off">Av</option><option value="copy">Vidarebefordra utan omkodning</option><option value="720p">H.264 Baseline · 720p25 · 2 Mbit/s</option><option value="safe">IRIZ Safe · 640×360 · 25 fps · 1 Mbit/s</option><option value="low">IRIZ Low · 640×360 · 15 fps · 512 kbit/s</option><option value="legacy">Legacy · 640×480 · 25 fps · 1 Mbit/s</option></select><span class="help">Startar vid visning. Välj en IRIZ-kanal ovan. Ingen ljudkanal.</span></div>
 <div class="checks"><label><input id="audio" type="checkbox" checked> Överför ljud</label><label><input id="enabled" type="checkbox" checked> Skicka NDI</label></div>
@@ -99,7 +105,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.8.1</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 3.9</footer>
 </main>
 <script>
 "use strict";
@@ -114,17 +120,53 @@ async function sendTally(data){
  return request("/api/change",{method:"POST",headers:{"Content-Type":"application/json","X-Bridge-Request":"1"},body:JSON.stringify(data)})
 }
 let chosen;
+let lastCatalog="";
+function catalog(data){
+ const key=JSON.stringify(data);if(lastCatalog===key)return;lastCatalog=key;
+ const pick=$("lpick");pick.replaceChildren(new Option("Välj från listan eller ange manuellt",""));
+ $("vmchoices").replaceChildren();
+ for(const [src,kind,title,items] of [
+  ["obs","scene","OBS · Scener",data.obs?.scenes],["obs","input","OBS · Källor",data.obs?.inputs],
+  ["vmix","","vMix · Ingångar",data.vmix],["atem","","ATEM · Ingångar",data.atem]]){
+  if(!items?.length)continue;
+  const group=document.createElement("optgroup");group.label=title;
+  for(const item of items){
+   const [value,name]=src==="obs"?[item,item]:[item[0],item.join(" · ")];
+   group.append(new Option(name,JSON.stringify([src,kind,value])));
+   if(src==="vmix")$("vmchoices").append(new Option(name,value))
+  }
+  pick.append(group)
+ }
+}
+function lampFields(){
+ const src=$("lsource").value,auto=["obs","atem","vmix"].includes(src);
+ if(!auto)$("lvisual").checked=false;
+ const physical=src!=="disabled"&&!$("lvisual").checked;
+ for(const [id,show] of Object.entries({kind:src==="obs",scene:src==="obs",number:src==="vmix",input:src==="atem",visual:auto,user:physical,pw:physical,delay:auto&&physical,invert:auto&&physical})){
+  $("l"+id).parentElement.style.display=show?"":"none"
+ }
+}
+$("lsource").onchange=$("lvisual").onchange=lampFields;
+$("lpick").onchange=e=>{
+ if(!e.target.value)return;
+ const [src,kind,value]=JSON.parse(e.target.value);
+ $("lsource").value=src;
+ if(kind)$("lkind").value=kind;
+ $(src==="obs"?"lscene":src==="atem"?"linput":"lnumber").value=value;
+ e.target.value="";lampFields()
+};
 function setupLamp(c){
  chosen=c;const a=c.lamp;
  $("lamptitle").textContent=c.name+" · "+c.source_host;
- for(const k of ["source","user","scene","input","delay"])$("l"+k).value=a[k];
+ for(const k of ["source","user","scene","input","delay","kind","number"])$("l"+k).value=a[k];
+ $("lvisual").checked=a.visual;lampFields();
  $("linvert").checked=a.invert;$("lpw").value="";$("lerror").textContent="";$("lampdlg").showModal()
 }
 $("lcancel").onclick=()=>$("lampdlg").close();
 $("lampdlg").onclose=()=>$("lpw").value="";
 $("lampform").onsubmit=async e=>{
  e.preventDefault();
- try{await sendTally({action:"lamp-config",id:chosen.id,ip:chosen.source_host,source:$("lsource").value,user:$("luser").value.trim(),password:$("lpw").value,scene:$("lscene").value,input:Number($("linput").value),delay:Number($("ldelay").value),invert:$("linvert").checked});
+ try{await sendTally({action:"lamp-config",id:chosen.id,ip:chosen.source_host,source:$("lsource").value,user:$("luser").value.trim(),password:$("lpw").value,visual:$("lvisual").checked,kind:$("lkind").value,number:Number($("lnumber").value),scene:$("lscene").value,input:Number($("linput").value),delay:Number($("ldelay").value),invert:$("linvert").checked});
  $("lampdlg").close();await refresh()}catch(err){$("lerror").textContent=err.message}
 };
 $("mixform").onsubmit=async e=>{
@@ -152,6 +194,7 @@ function render(){
    left.append(el("div","details",lamp.source.toUpperCase()+" · "+(lampBusy.has(c.id)?"Arbetar…":lamp.status)+(lamp.override?" · Manuellt":"")));
    const pad=el("div","buttons");pad.style.justifyContent="start";
    for(const [mode,label] of Object.entries({on:"Tänd",off:"Släck",auto:"Auto",test:"Test 3 s",read:"Läs",follow:"Följ mixer"})){
+    if(lamp.visual)break;
     if(mode==="follow"&&lamp.source==="manual")continue;
     const b=button(label,()=>lampAction(c,mode));if(lampBusy.has(c.id))b.disabled=true;pad.append(b)
    }
@@ -273,9 +316,9 @@ function wall(states){
    img.onload=()=>{img.busy=false};img.onerror=()=>{img.busy=false;img.alt="Bild saknas · kontrollera Axis-kontot"};
    tile.append(img,el("div"));tiles.set(c.id,tile);$("wall").append(tile)
   }
-  const tile=tiles.get(c.id),img=tile.firstChild,v=states[c.vmix-1]||"-";
+  const tile=tiles.get(c.id),img=tile.firstChild,v=states[c.id]||"-";
   tile.dataset.live=v;
-  tile.lastChild.textContent=c.name+" · "+(c.vmix?"IN "+c.vmix+" · "+({"1":"PROGRAM","2":"PREVIEW","0":"VILA"}[v]||"Okänd"):"Tally av");
+  tile.lastChild.textContent=c.name+" · "+(["obs","atem","vmix"].includes(c.lamp.source)||c.vmix?""+({"1":"PROGRAM","2":"PREVIEW","0":"VILA"}[v]||"Okänd"):"Tally av");
   if(!c.ptz){img.alt="Bild kräver en Axis-kanal";if(img.hasAttribute("src"))img.removeAttribute("src")}
   else if(!img.busy){img.busy=true;img.src="/preview/"+c.id+"?t="+Date.now()}
  }
@@ -287,24 +330,33 @@ async function telemetry(){
   if(firstVm){$("obsh").value=m.mix.obs;$("obsp").value=m.mix.port;$("atemh").value=m.mix.atem;$("mixsave").disabled=false;$("vmhost").value=m.host;firstVm=false}
   $("vmstate").textContent="vMix · "+m.message;
   $("meters").textContent="CPU "+(m.cpu??"–")+" %   RAM "+m.ram+" %   "+Object.entries(m.net).map(([k,v])=>k+" ↓ "+v[0]+" ↑ "+v[1]+" Mbit/s").join("   ");
-  wall(m.states)
+  catalog(m.catalog);wall(m.frames)
  }catch(e){$("vmstate").textContent="Status saknas";wall("")}
  setTimeout(telemetry,$("multi").open&&!document.hidden?500:2000)
 }
 $("multi").ontoggle=()=>wall("");document.addEventListener("visibilitychange",()=>wall(""));
 let gridReady=false,gridEnabled=false,gridKeys="";
+let slotDraft=[],busDraft=["",""];
 function gridOptions(slots){
- const box=$("gridcams"),[cols,rows]=$("glayout").value.split("x").map(Number);
- box.replaceChildren();
- for(let i=0;i<cols*rows;i++){
-  const label=el("label",null,"Ruta "+(i+1)),sel=el("select");
-  sel.add(new Option("Svart",""));
-  for(const cam of cams)sel.add(new Option(cam.name,cam.id));
-  sel.value=slots[i]||"";label.append(sel);box.append(label)
+ const layout=$("glayout").value,bus=layout.startsWith("pv");
+ const count=bus?Number(layout.slice(2)):layout.split("x").reduce((n,x)=>n*Number(x),1);
+ if(slots){slotDraft=slots.slice(0,count);busDraft=bus?slots.slice(count):["",""]}
+ $("busbox").hidden=!bus;
+ function fill(id,labels,values,empty){
+  const box=$(id);box.replaceChildren();
+  labels.forEach((text,i)=>{
+   const label=el("label",null,text),sel=el("select");
+   sel.add(new Option(empty,""));
+   for(const cam of cams)sel.add(new Option(cam.name,cam.id));
+   sel.value=values[i]||"";sel.onchange=()=>values[i]=sel.value;
+   label.append(sel);box.append(label)
+  })
  }
+ fill("buscams",bus?["Preview · vänster","Program · höger"]:[],busDraft,"Auto · följ tally");
+ fill("gridcams",Array.from({length:count},(_,i)=>"Ruta "+(i+1)),slotDraft,"Svart")
 }
-function chosenSlots(){return Array.from($("gridcams").querySelectorAll("select"),s=>s.value)}
-$("glayout").onchange=()=>gridOptions(chosenSlots());
+function chosenSlots(){return Array.from(document.querySelectorAll("#gridcams select"),s=>s.value).concat(Array.from($("buscams").querySelectorAll("select"),s=>s.value))}
+$("glayout").onchange=()=>gridOptions();
 function gridView(){
  const img=$("gridimage"),on=gridEnabled&&$("gridbox").open&&!document.hidden;
  img.hidden=$("gridfull").hidden=!on;

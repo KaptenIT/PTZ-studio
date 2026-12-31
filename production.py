@@ -3,6 +3,17 @@ import socket, threading, time, re
 from pathlib import Path
 import control, iriz
 
+def vmix_inputs(host):
+    import xml.etree.ElementTree as ET
+    with socket.create_connection((host,8099),timeout=3) as sock, sock.makefile('rb') as lines:
+        sock.sendall(b'XML\r\n')
+        header=lines.readline(128).split()
+        if len(header)!=2 or header[0]!=b'XML' or not 0<int(header[1])<=8388608:
+            raise ValueError('XML')
+        root=ET.fromstring(lines.read(int(header[1])).strip())
+        return [[int(i.get('number')),i.get('title') or i.text or ''] for i in root.findall('./inputs/input')
+                if i.get('number','').isdigit() and 1<=int(i.get('number'))<=1000]
+
 class Monitor:
     def __init__(self):
         self.lock=threading.Lock()
@@ -13,7 +24,18 @@ class Monitor:
         self.message='Av'
         self.stop=threading.Event()
         self.thread=threading.Thread(target=self.loop,daemon=True)
+        self.inputs=[]
         self.thread.start()
+        threading.Thread(target=self.discover,daemon=True).start()
+
+    def discover(self):
+        while not self.stop.wait(2):
+            host=self.host
+            if host and self.states:
+                try: items=vmix_inputs(host)
+                except Exception: items=[]
+                if host==self.host and self.states: self.inputs=items
+                self.stop.wait(3)
 
     def loop(self):
         while not self.stop.is_set():
@@ -35,6 +57,7 @@ class Monitor:
             except (OSError,ValueError):
                 if host==self.host:
                     self.states=''
+                    self.inputs=[]
                     self.message='Ingen kontakt med vMix på TCP 8099'
                     self.stop.wait(2)
 

@@ -8,20 +8,21 @@ except ImportError:
     Image=None
 
 DEFAULT=dict(web=False,rtsp=False,ndi=False,layout='2x2',height=720,fps=25,mbps=4,slots=[])
+BUS={'pv4':(4,1),'pv8':(4,2),'pv16':(8,2)}
 NAME='PTZ Studio - Multiview'
 
 def validate(o,rows):
     c={k:o.get(k,v) for k,v in DEFAULT.items()}
-    if not all(type(c[k]) is bool for k in ('web','rtsp','ndi')) or c['layout'] not in ('2x2','3x3','4x3'):
+    if not all(type(c[k]) is bool for k in ('web','rtsp','ndi')) or c['layout'] not in ('2x2','3x3','4x3',*BUS):
         raise ValueError('Ogiltiga multivyval')
     if c['height'] not in (720,1080) or c['fps'] not in (15,25,30) or c['mbps'] not in (2,4,6,8,12):
         raise ValueError('Ogiltigt videoformat')
     slots=c['slots']
-    if not isinstance(slots,list) or len(slots)>12 or not all(isinstance(k,str) and (not k or k in rows) for k in slots):
+    if not isinstance(slots,list) or len(slots)>(18 if c["layout"] in BUS else 12) or not all(isinstance(k,str) and (not k or k in rows) for k in slots):
         raise ValueError('Välj kameror igen')
     if any(c[k] for k in ('web','rtsp','ndi')):
         if Image is None: raise ValueError('Installera Pillow enligt MULTIVIEW.md och starta om.')
-        if not any(slots[:{'2x2':4,'3x3':9,'4x3':12}[c['layout']]]): raise ValueError('Välj minst en kamera')
+        if not any(slots[:{'2x2':4,'3x3':9,'4x3':12,'pv4':6,'pv8':10,'pv16':18}[c['layout']]]): raise ValueError('Välj minst en kamera')
     if c['ndi'] and any(x['name'].casefold()==NAME.casefold() for x in rows.values()):
         raise ValueError('NDI-namnet för multivyn är upptaget')
     return c
@@ -48,10 +49,15 @@ class Grid:
         self.transport=transport
         self.h=c['height']
         self.w=self.h*16//9
-        self.n,m=map(int,c['layout'].split('x'))
-        self.tw,self.th=self.w//self.n,self.h//m
-        self.slots=c['slots'][:self.n*m]
-        self.rows={k:rows[k] for k in self.slots if k in rows}
+        layout=c['layout']
+        self.bus=layout in BUS
+        self.n,m=BUS[layout] if self.bus else map(int,layout.split('x'))
+        self.tw,self.th=self.w//self.n,self.h//(self.n if self.bus else m)
+        count=self.n*m
+        self.slots=c['slots'][:count]
+        self.fixed=(c['slots'][count:count+2]+['',''])[:2] if self.bus else []
+        self.bottom=self.h-m*self.th
+        self.rows={k:rows[k] for k in self.slots+self.fixed if k in rows}
         self.frames={}
         self.rates={}
         self.errors={}
@@ -118,7 +124,7 @@ class Grid:
 
     def input(self,key):
         row=self.rows[key]
-        w,h=self.tw,self.th
+        w,h=(self.w//2,self.h//2) if self.bus else (self.tw,self.th)
         cmd=['ffmpeg','-nostdin','-v','error','-rtsp_transport',row['transport'],'-timeout','5000000',
              '-threads','2','-i',row['url'],'-map','0:v:0','-an','-vf',
              f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2',
@@ -149,6 +155,47 @@ class Grid:
                 self.rates[key]=0
             self.stop.wait(2)
 
+    def render(self,now,font):
+        canvas=Image.new('RGB',(self.w,self.h),'#080e16')
+        draw=ImageDraw.Draw(canvas)
+        states={}
+        for k,row in self.rows.items():
+            n=row['vmix']
+            raw=self.monitor.states
+            states[k]=self.monitor.frame(k,row) if hasattr(self.monitor,'frame') else (raw[n-1] if 0<n<=len(raw) else '0')
+        frames=self.frames.copy()
+        def tile(k,x,y,w,h,state,title=''):
+            color={'1':'#ed2039','2':'#008850'}.get(state,'#172436')
+            ts,frame=frames.get(k,(0,None))
+            live=frame is not None and now-ts<2
+            if live:
+                if frame.size!=(w,h): frame=frame.resize((w,h),0)
+                canvas.paste(frame,(x,y))
+            elif k: self.rates[k]=0
+            name=self.rows[k]['name'] if k else 'Ingen källa'
+            text=title+('OFFLINE  ' if k and not live else '')+name
+            end=y+h-1
+            size=max(22,h//12)
+            draw.rectangle((x,y,x+w-1,end),outline=color,width=4)
+            draw.rectangle((x,end-size,x+w-1,end),fill=color)
+            try:
+                text=text[:max(20,w//6)]
+                while text and draw.textlength(text,font=font)>w-16: text=text[:-3]+'…' if len(text)>3 else ''
+                draw.text((x+8,end-size+2),text,fill='white',font=font)
+            except UnicodeError: draw.text((x+8,end-size+2),k,fill='white',font=font)
+        if self.bus:
+            for i,(state,label) in enumerate([('2','PREVIEW'),('1','PROGRAM')]):
+                matches=list(dict.fromkeys(k for k in self.slots if states.get(k)==state))
+                k=self.fixed[i] or (matches[0] if matches else '')
+                suffix=' · Fast' if self.fixed[i] else (f' · 1 av {len(matches)}' if len(matches)>1 else '')
+                tile(k,i*self.w//2,(self.bottom-self.h//2)//2,self.w//2,self.h//2,state,label+suffix+'   ')
+        for i,k in enumerate(self.slots):
+            if k not in self.rows: continue
+            x=i%self.n*self.tw
+            y=(self.bottom if self.bus else 0)+i//self.n*self.th
+            tile(k,x,y,self.tw,self.th,states[k])
+        return canvas
+
     def compose(self):
         try: font=ImageFont.truetype('DejaVuSans.ttf',max(14,self.th//18))
         except OSError: font=ImageFont.load_default()
@@ -156,27 +203,7 @@ class Grid:
         count=seq=0
         while not self.stop.is_set():
             now=time.monotonic()
-            canvas=Image.new('RGB',(self.w,self.h))
-            draw=ImageDraw.Draw(canvas)
-            for i,k in enumerate(self.slots):
-                if k not in self.rows: continue
-                x,y=i%self.n*self.tw,i//self.n*self.th
-                row=self.rows[k]
-                ts,frame=self.frames.get(k,(0,None))
-                live=frame is not None and now-ts<2
-                if live: canvas.paste(frame,(x,y))
-                else: self.rates[k]=0
-                n=row['vmix']
-                states=self.monitor.states
-                state=states[n-1] if 0<n<=len(states) else '0'
-                color={'1':'#ed2039','2':'#008850'}.get(state,'#172436')
-                end=y+self.th-1
-                draw.rectangle((x,y,x+self.tw-1,end),outline=color,width=4)
-                size=max(26,self.th//12)
-                draw.rectangle((x,end-size,x+self.tw-1,end),fill=color)
-                text=('' if live else 'OFFLINE  ')+row['name']
-                try: draw.text((x+9,end-size+3),text[:max(14,self.tw//(size//2)-2)],fill='white',font=font)
-                except UnicodeError: draw.text((x+9,end-size+3),k,fill='white',font=font)
+            canvas=self.render(now,font)
             seq+=1
             self.latest=(seq,canvas,canvas.tobytes() if self.c['ndi'] or self.c['rtsp'] else None)
             count+=1

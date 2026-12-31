@@ -1,4 +1,4 @@
-# PTZ Studio 3.7 • fysisk tally
+# PTZ Studio 3.9 • fysisk tally
 
 Från en installerad version 3.x, kör i den uppackade katalogen PTZ-Studio som samma användare som tidigare.
 
@@ -18,9 +18,13 @@ Vid manuell körning startar du i stället om processen. Installera valfritt OBS
 
 Ställ in en gemensam dator per typ av mixer. Välj sedan källa per kamera. Ändringar av lampinställningarna gäller direkt utan omstart av video eller PTZ.
 
-- OBS Studio 28 eller senare. Under Verktyg aktiverar du WebSocket-servern. Ange IPv4, port (normalt 4455) och OBS-lösenord under Tally · OBS och ATEM. Ange exakt namn på en programscen för respektive kamera. Matchning sker mot den aktiva scenen, inte enskilda källor i grupper eller bild-i-bild.
-- ATEM SDI. Ange switcherns IPv4-adress och välj fysisk ingång 1–8 beroende på modell. Tillåt UDP 9910. Kräver att switchern lämnar tally per källa till PyATEMMax. Väntar på ATEM-tally betyder att sådan information saknas.
-- vMix. Ange IP i Multiview och ingång under Ändra. TCP 8099. Multivyns Program/Preview-ramar är fortfarande kopplade till vMix. Kamerakorten visar den fysiska lampans senast avlästa läge.
+Under Tallyinställningar på kamerakortet väljer du från anslutna mixrar. Markera Endast färgramar om du vill köra utan fysisk lampa. Rött visar Program, grönt Preview. Rött prioriteras.
+
+- OBS Studio 28 eller senare. Aktivera WebSocket och ange IP, port (normalt 4455) och lösenord under Tally · OBS och ATEM. Välj en scen eller källa. Källor följer aktiverade objekt även i grupper och underliggande scener. Ett aktiverat objekt kan vara skymt. Preview kräver studioläge.
+- ATEM. Ange IP under Tally · OBS och ATEM. Tillåt UDP 9910. Namn och tally beror på vad switchern rapporterar till PyATEMMax.
+- vMix. Ange IP under Multiview för TCP 8099. Välj ingång från listan eller ange nummer under Ändra. Ett eget nummer i Tallyinställningar har företräde. Kontrollera numren efter omordning.
+
+Ingångar för vMix och ATEM sparas som nummer, OBS-val som namn. Listorna hämtas automatiskt när en mixer är ansluten. Du kan också fylla i uppgifterna manuellt.
 
 Program tänder och övriga lägen släcker. Invertering växlar logiken. Fördröjning 0–5000 ms filtrerar korta växlingar och tillkommer utöver avläsningsintervallet. Vid okänd signal begärs off även med invertering. Tänd, Släck och Auto åsidosätter mixern tills du trycker Följ mixer eller startar om. Test återgår automatiskt.
 

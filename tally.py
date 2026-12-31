@@ -6,10 +6,46 @@ from urllib.parse import urlsplit
 from urllib.error import HTTPError
 from iriz import Axis, require
 
-DEFAULT=dict(source='disabled',user='',password='',delay=150,invert=False,scene='',input=1)
+DEFAULT=dict(source='disabled',user='',password='',delay=150,invert=False,scene='',input=1,kind='scene',visual=False,number=0)
 MIX=dict(obs='',port=4455,password='',atem='')
 sys.path.append(str(Path.home()/'.local/share/ptz-studio-mix'))
 logging.getLogger('obsws_python').disabled=True
+
+def obs_snapshot(client,inputs):
+    info=client.get_scene_list()
+    scenes=[i['sceneName'] for i in info.scenes]
+    data={}
+    cache={}
+    def visit(name,group,value,seen):
+        if name in seen: return
+        seen.add(name)
+        if name not in cache:
+            fetch=client.get_group_scene_item_list if group else client.get_scene_item_list
+            cache[name]=fetch(name).scene_items
+        for item in cache[name]:
+            if not item.get('sceneItemEnabled'): continue
+            child=item['sourceName']
+            if item.get('isGroup') or child in scenes:
+                visit(child,item.get('isGroup',False),value,seen)
+            else:
+                data[('input',child)]=value
+    for name,value in [(getattr(info,'current_preview_scene_name',None),2),
+                       (info.current_program_scene_name,1)]:
+        if name:
+            data[name]=value
+            if inputs: visit(name,False,value,set())
+    return scenes,data
+
+def atem_snapshot(client):
+    data={}
+    items=[]
+    for n in sorted({i.value for i in client.inputProperties.itemDict if 0<=i.value<=65535}):
+        props=client.inputProperties[n]
+        name=props.longName or props.shortName
+        flag=client.tally.bySource.flags[n]
+        data[n]=1 if flag.program else 2 if flag.preview else 0
+        if name or data[n]: items.append([n,str(name or 'SDI')])
+    return items,data
 
 class Mixers:
     def __init__(self,config,monitor):
@@ -18,6 +54,7 @@ class Mixers:
         self.stop=threading.Event()
         self.status={}
         self.data={}
+        self.catalog={}
         for src in ('obs','atem'):
             self.status[src]='Av'
             if config[src]:
@@ -38,17 +75,23 @@ class Mixers:
                     import PyATEMMax
                     client=PyATEMMax.ATEMMax()
                     client.connect(cfg[src])
+                refresh=0
                 while not self.stop.is_set():
                     if src=='obs':
-                        scene=client.get_current_program_scene().current_program_scene_name
-                        data={scene:True}
+                        if time.monotonic()>=refresh:
+                            inputs=[i['inputName'] for i in client.get_input_list().inputs]
+                            refresh=time.monotonic()+5
+                        scenes,data=obs_snapshot(client,inputs)
+                        self.catalog[src]=dict(scenes=scenes,inputs=inputs)
                     else:
                         if not client.connected or not client.tally.bySource.sources:
                             self.status[src]='Väntar på ATEM-tally'
                             self.data.pop(src,None)
+                            if client.connected: self.catalog[src]=atem_snapshot(client)[0]
+                            else: self.catalog.pop(src,None)
                             self.stop.wait(.25)
                             continue
-                        data={n:client.tally.bySource.flags[n].program for n in range(1,9)}
+                        self.catalog[src],data=atem_snapshot(client)
                     self.data[src]=(time.monotonic(),data)
                     self.status[src]='Ansluten'
                     self.stop.wait(.25 if src=='obs' else .08)
@@ -58,22 +101,27 @@ class Mixers:
             except Exception:
                 self.status[src]='Kontrollera anslutning och konto'
             finally:
-                self.data.pop(src,None)
+                self.data.pop(src,None); self.catalog.pop(src,None)
                 if client:
                     try: client.disconnect()
                     except Exception: pass
             self.stop.wait(4)
 
-    def program(self,c):
+    def state(self,c):
         src=c['source']
         if src=='vmix':
             states=self.monitor.states
-            n=c['vmix']
-            return states[n-1]=='1' if 0<n<=len(states) else None
+            n=c.get('number') or c['vmix']
+            return states[n-1] if 0<n<=len(states) else '-'
         ts,data=self.data.get(src,(0,{}))
-        if time.monotonic()-ts>3:
-            return None
-        return bool(data.get(c['scene'] if src=='obs' else c['input']))
+        if time.monotonic()-ts>3: return '-'
+        key=c['input'] if src=='atem' else c['scene']
+        if src=='obs' and c.get('kind')=='input': key=('input',key)
+        return str(int(data.get(key,0)))
+
+    def program(self,c):
+        value=self.state(c)
+        return None if value=='-' else value=='1'
 
 class Lamp:
     def __init__(self,c,hub):
@@ -169,12 +217,18 @@ class Hub:
         self.lamps={}
         self.sync(rows)
 
+    def frame(self,key,row):
+        c=self.cfg.get(key,{})
+        if c.get('source') not in ('obs','atem','vmix'):
+            c=dict(source='vmix')
+        return self.mix.state(dict(c,vmix=row['vmix']))
+
     def sync(self,rows):
         for k,c in list(self.cfg.items()):
             if k not in rows or c['ip']!=urlsplit(rows[k]['url']).hostname:
                 self.cfg.pop(k)
                 self.persist()
-        desired={k:dict(c,vmix=rows[k]['vmix']) for k,c in self.cfg.items()}
+        desired={k:dict(c,vmix=rows[k]['vmix']) for k,c in self.cfg.items() if not c.get('visual')}
         for k,l in list(self.lamps.items()):
             if l.c!=desired.get(k):
                 l.stop.set()
@@ -206,24 +260,26 @@ class Hub:
             self.cfg.pop(k,None)
         else:
             c={name:req.get(name,val) for name,val in DEFAULT.items()}
-            c['ip']=str(IPv4Address(req['ip']))
-            require(all(x==k or v['ip']!=c['ip'] for x,v in self.cfg.items()),'Tally finns redan för adressen')
+            require(type(c['visual'])==bool and c['kind'] in ('scene','input') and type(c['number'])==int and 0<=c['number']<=1000,'Kontrollera val av källa')
+            require(not c['visual'] or c['source']!='manual','Välj en mixer för färgramar')
+            c['ip']=req['ip'] if c['visual'] else str(IPv4Address(req['ip']))
+            require(c['visual'] or all(x==k or v.get('visual') or v['ip']!=c['ip'] for x,v in self.cfg.items()),'Tally finns redan för adressen')
             require(c['source'] in ('manual','obs','atem','vmix'),'Ogiltig källa')
             require(c['source']!='obs' or c['scene'].strip(),'Ange ett OBS-scennamn')
-            require(c['source']!='vmix' or r['vmix'],'Ange vMix-ingång under Ändra')
-            require(type(c['delay'])==int and 0<=c['delay']<=5000 and type(c['input'])==int and 1<=c['input']<=8 and type(c['invert'])==bool,'Kontrollera ingång och fördröjning')
+            require(c['source']!='vmix' or c['number'] or r['vmix'],'Ange vMix-ingång under Ändra')
+            require(type(c['delay'])==int and 0<=c['delay']<=5000 and type(c['input'])==int and 0<=c['input']<=65535 and type(c['invert'])==bool,'Kontrollera ingång och fördröjning')
             previous=self.cfg.get(k,{})
             if not c['password'] and previous.get('user')==c['user']:
                 c['password']=previous.get('password','')
-            require(c['user'] and c['password'],'Ange separat tallykonto och lösenord')
+            require(c['visual'] or c['user'] and c['password'],'Ange separat tallykonto och lösenord')
             self.cfg[k]=c
         self.persist()
         self.sync(rows)
 
     def public(self,key):
-        c=self.cfg.get(key,DEFAULT)
+        c={**DEFAULT,**self.cfg.get(key,{})}
         lamp=self.lamps.get(key)
-        return dict(**{k:c[k] for k in DEFAULT if k!='password'},status=lamp.status if lamp else 'Av',
+        return dict(**{k:c[k] for k in DEFAULT if k!='password'},status=lamp.status if lamp else ('Endast ram' if c['visual'] else 'Av'),
                     override=lamp.target if lamp else None)
 
     def close(self):
