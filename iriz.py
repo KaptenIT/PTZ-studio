@@ -304,7 +304,8 @@ def serve(a,bridge):
         sock.bind((a.bind,a.port))
         sock.settimeout(.08)
         print(f'UDP {a.bind}:{a.port} tar emot från {a.controller}',flush=True)
-        while True:
+        if hasattr(a,"status"): a.status="Lyssnar"
+        while not getattr(a,"stop",None) or not a.stop.is_set():
             if bridge:
                 bridge.check()
             try:
@@ -313,6 +314,7 @@ def serve(a,bridge):
                 continue
             if addr[0]!=a.controller or not raw:
                 continue
+            if hasattr(a,"last"): a.last=time.strftime("%H:%M:%S")
             print('RX',addr,raw.hex(' '),flush=True)
             if not bridge:
                 continue
@@ -348,6 +350,7 @@ def serve(a,bridge):
                 result=bridge.execute(b)
                 payload=result if b[0]==136 else reply+(b'\x51' if cmd else b'\x50')+(result or b'')+b'\xff'
             except Exception as e:
+                if hasattr(a,"error"): a.error=str(e)[:120]
                 print('Avvisat:',e,flush=True)
                 payload=reply+(b'\x61' if cmd else b'\x60')+b'\x41\xff'
             data=frame(payload)
