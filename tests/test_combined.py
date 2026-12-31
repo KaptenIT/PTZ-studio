@@ -5,7 +5,7 @@ import bridge
 
 class Combined(unittest.TestCase):
     def test_channels(self):
-        with tempfile.TemporaryDirectory() as d, patch('iriz.Axis.ptz',return_value={'pan':'0'}), patch('bridge.Stream') as video:
+        with tempfile.TemporaryDirectory() as d, patch('iriz.Axis.ptz',return_value={'pan':'0'}), patch('bridge.ndi_available',return_value=True), patch('bridge.Stream') as video:
             m=bridge.Manager(pathlib.Path(d)/'data.json','127.0.0.1','127.0.0.1')
             try:
                 for i in range(1,11):

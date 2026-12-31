@@ -1,4 +1,4 @@
-# PTZ Studio 4.2 för Linux
+# PTZ Studio 4.3 för Linux
 
 Se NYTT-4.2.md för kapacitetstest och val av styrprotokoll.
 Läs även NYTT-4.1.md för att välja SDI-profil och öppna den klassiska vyn.
@@ -13,13 +13,36 @@ Befintliga kameror, tallyval och tjänstefiler bevaras. En aktiv användartjäns
 
 Öppna http://127.0.0.1:8080 eller din tidigare adress.
 
-## NDI
+## Webbpanelen
 
-En befintlig NDI-brygga återanvänds och testas. Behåll din tidigare SDK-katalog. Vid första installationen med NDI behöver du hämta [officiellt NDI Linux SDK](https://ndi.video/for-developers/ndi-sdk/download/), godkänna licensen och packa upp SDK:t. Skriptet hittar bland annat `~/NDI SDK for Linux` eller mappen `NDI-SDK` bredvid install.sh. För andra platser anger du sökvägen direkt vid installationen.
+**Drift** visar åtta demokameror med IRIZ-styrning och NDI avstängt.
 
-    bash install.sh "/sökväg/till/NDI SDK for Linux"
+![Drift med åtta demokameror](docs/drift.png)
 
-Skriptet installerar då även kompilatorn vid behov. Om varken SDK eller en tidigare brygga finns fungerar installationen utan NDI. Avmarkera då NDI för kameror och multiview. Du kan köra samma skript med SDK senare.
+**Prestanda** visar ett sparat kapacitetstest med virtuella RTSP-källor. Resultatet gäller testmiljön.
+
+![Kapacitetstest med mätvärden per profil](docs/kapacitet.png)
+
+## Valfritt NDI-stöd
+
+Kör `bash install.sh` utan argument för grundinstallationen. En fungerande installerad NDI-brygga återanvänds. Om den saknas eller inte klarar starttestet stängs NDI av för alla kameror och multivyn. PTZ, tally, RTSP och webbmultivyn fungerar separat. Äldre NDI-val kan återkomma när SDK:t fungerar igen. Om du sparar kameror eller multivy medan stödet saknas sparas respektive NDI-val som avstängt.
+
+### Lägg till NDI senare
+
+1. Hämta [officiellt NDI SDK för Linux](https://ndi.video/for-developers/ndi-sdk/download/) och packa upp arkivet. Använd bara leverantörens installationsfil och läs licensvillkoren.
+2. Kör ett av följande kommandon från versionsmappen som samma användare som installerade PTZ Studio. Anpassa sökvägen.
+
+```bash
+# Officiell interaktiv installationsfil
+bash install-ndi.sh "/sökväg/till/install_ndi_sdk_linux.sh"
+
+# Alternativt en redan uppackad SDK-katalog
+bash install-ndi.sh "/sökväg/till/NDI SDK for Linux"
+```
+
+Skriptet installerar byggverktyget vid behov på apt- och pacman-system. Det kopierar SDK-huvudfiler och bibliotek för x86_64 eller aarch64 till en egen katalog under PTZ Studios datamapp, bygger bryggan och provar en sändare före bytet. Behåll mappen `ndi-sdk.*`. En aktiv systemd-användartjänst startas om. Starta om manuella processer själv. Planera ett kort avbrott utanför sändning.
+
+Ladda om webbpanelen och välj **Ändra → NDI och avkodning → Skicka NDI** eller NDI under multivyns utgångar. `ptz-studio doctor` testar NDI och kräver en installerad brygga. För installation i ett steg fungerar även `bash install.sh "/sökväg/till/NDI SDK for Linux"`.
 
 ## 2. Webbgränssnitt
 

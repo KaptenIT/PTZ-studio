@@ -199,11 +199,22 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.2</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.3</footer>
 </main>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
+const ndiReady=false;
+if(!ndiReady){
+ for(const key of ["enabled","audio","standby","resolution","fps","gndi"]){
+  const field=$(key);
+  field.disabled=true;
+  field.parentElement.title="NDI saknas · kör bash install-ndi.sh --help";
+ }
+ $("enabled").parentElement.append(" · SDK saknas");
+ $("gndi").parentElement.append(" · SDK saknas");
+ document.querySelector('label[for="name"]').textContent="Kameranamn";
+}
 let cams=[], editing=null, busy=false, loading=false;
 const states={idle:"NDI vilar",live:"Skickar NDI",connecting:"Ansluter",starting:"Startar",retrying:"Återansluter",stopped:"Stoppad"};
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
@@ -297,7 +308,7 @@ async function lampAction(c,mode){
  finally{lampBusy.delete(c.id);await refresh();render()}
 }
 function render(){
- $("total").textContent=cams.length;$("live").textContent=cams.filter(c=>c.state==="live").length;
+ $("total").textContent=cams.length;$("live").textContent=ndiReady?cams.filter(c=>c.state==="live").length:"Av";
  $("retry").textContent=cams.filter(c=>["retrying","connecting","starting"].includes(c.state)).length;
  const holder=$("cameras");holder.replaceChildren();
  if(!cams.length){let e=el("div","empty");e.append(el("span","empty-symbol","＋"),el("div",null,"Inga kameror tillagda."),el("div",null,"Lägg till en RTSP-källa för att börja."));holder.append(e);return}
@@ -357,7 +368,8 @@ function render(){
   left.append(el("div","details",parts.join(" · ")),el("div","message",c.message||""));
   right.append(el("span","state "+c.state,states[c.state]||c.state));
   const actions=el("div","buttons");
-  actions.append(button(c.enabled?"Stoppa NDI":"Starta NDI",()=>change(c.enabled?"stop":"start",c.id)),button("Ändra",()=>edit(c)),button("Ta bort",()=>{if(confirm("Ta bort "+c.name+"?"))change("delete",c.id)},"danger"));
+  if(ndiReady)actions.append(button(c.enabled?"Stoppa NDI":"Starta NDI",()=>change(c.enabled?"stop":"start",c.id)));
+  actions.append(button("Ändra",()=>edit(c)),button("Ta bort",()=>{if(confirm("Ta bort "+c.name+"?"))change("delete",c.id)},"danger"));
   right.append(actions);card.append(left,right);holder.append(card)
  }
 }
@@ -409,7 +421,7 @@ $("sdiPreset").onclick=()=>{
  $("relay").value="fast360";$("substream").value="640x360";$("feed").value="shared";
  $("sdiHint").textContent="Profil ifylld. Spara kameran för att aktivera den."
 };
-$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={protocol:$("protocol").value,control_host:$("control_host").value.trim(),control_port:Number($("control_port").value),control_user:$("control_user").value,control_secret:$("control_secret").value,profile:$("profile").value,gpu:$("gpu").value,standby:$("standby").checked,feed:$("feed").value,vmix:Number($("vmix").value),focus_step:Number($("focus_step").value),relay:$("relay").value,substream:$("substream").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
+$("camera-form").onsubmit=async e=>{e.preventDefault();const camera={protocol:$("protocol").value,control_host:$("control_host").value.trim(),control_port:Number($("control_port").value),control_user:$("control_user").value,control_secret:$("control_secret").value,profile:$("profile").value,gpu:$("gpu").value,standby:$("standby").checked,feed:$("feed").value,vmix:Number($("vmix").value),focus_step:Number($("focus_step").value),relay:$("relay").value,substream:$("substream").value,ptz:Number($("ptz").value),name:$("name").value,url:$("url").value,transport:$("transport").value,resolution:$("resolution").value,fps:$("fps").value,audio:$("audio").checked,enabled:ndiReady&&$("enabled").checked};if(await change(editing?"edit":"add",editing||$("id").value,camera))reset()};
 async function network(save=false){
  $("apply").disabled=$("scan").disabled=true;
  try{
