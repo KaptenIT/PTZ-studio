@@ -1,6 +1,6 @@
-# PTZ Studio 4.7.1 för Linux
+# PTZ Studio 4.8 för Linux
 
-[Docker Compose på Proxmox och Linux](CONTAINER.md) · Nytt i 4.7.1
+[Nyheter och mätningar i 4.8](NYTT-4.8.md) · [Docker Compose på Proxmox och Linux](CONTAINER.md)
 
 Läs [Nytt i 4.7](NYTT-4.7.md) för bildkontroll och återställning av inställningar.
 

@@ -32,6 +32,18 @@ command -v python3 >/dev/null || packages+=("$py")
 python3 -m pip --version >/dev/null 2>&1 || packages+=("$pip")
 if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then packages+=(ffmpeg); fi
 if [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf && ! -f /usr/share/fonts/TTF/DejaVuSans.ttf ]]; then packages+=("$fonts"); fi
+# Optional Intel support. Do not block a working CPU installation.
+for vendor in /sys/class/drm/renderD*/device/vendor; do
+  [[ -r "$vendor" && $(<"$vendor") == 0x8086 ]] || continue
+  if [[ "$manager" == apt ]] && ! compgen -G '/usr/lib/*/dri/iHD_drv_video.so' >/dev/null; then
+    if command -v sudo >/dev/null && apt-cache show intel-media-va-driver >/dev/null 2>&1; then
+      sudo apt-get install -y intel-media-va-driver || echo 'Intel-drivrutin saknas, CPU är tillgänglig.'
+    else
+      echo 'För Intel VAAPI kan du installera intel-media-va-driver.'
+    fi
+  fi
+  break
+done
 if (( ${#packages[@]} )); then
   echo "Saknade paket – ${packages[*]}"
   command -v sudo >/dev/null || fail 'Installera paketen ovan och kör igen.'
