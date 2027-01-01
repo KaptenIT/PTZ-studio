@@ -1,6 +1,6 @@
 # PTZ Studio
 
-[Senaste version 4.8.1](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.8.1) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.8.1/START.md)
+[Senaste version 4.8.2](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.8.2) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.8.2/START.md)
 
 Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på föregående version.
 
@@ -16,6 +16,7 @@ Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på f�
 
 ## Versioner
 
+- [Installationsverktyg 4.8.2 – skapa PTZ Studio-CT i Proxmox](https://github.com/KaptenIT/PTZ-studio/blob/version/4.8.2/LXC.md)
 - [PTZ Studio 4.8.1 – Proxmox LXC och Intel VAAPI-kontroll](https://github.com/KaptenIT/PTZ-studio/tree/version/4.8.1)
 - [PTZ Studio 4.8 – Effektivare multiview för Linux och Docker](https://github.com/KaptenIT/PTZ-studio/tree/version/4.8)
 - [PTZ Studio 4.7.1 – Docker Compose för Linux och Proxmox](https://github.com/KaptenIT/PTZ-studio/tree/version/4.7.1)
