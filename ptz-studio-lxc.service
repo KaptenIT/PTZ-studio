@@ -1,0 +1,23 @@
+[Unit]
+Description=PTZ Studio LXC
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ptz-studio
+Group=ptz-studio
+WorkingDirectory=/opt/ptz-studio
+EnvironmentFile=/etc/default/ptz-studio-lxc
+Environment=PATH=/opt/ptz-studio/venv/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin
+Environment=PTZ_INTEL_RENDER=/dev/dri/renderD128
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/ptz-studio/venv/bin/python /opt/ptz-studio/bridge.py serve --config /var/lib/ptz-studio/cameras.json --host 127.0.0.1 --port 18080 --controller ${PTZ_CONTROLLER}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

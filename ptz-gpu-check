@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd /opt/ptz-studio
+exec runuser -u ptz-studio -- env PTZ_INTEL_RENDER=/dev/dri/renderD128 /opt/ptz-studio/venv/bin/python gpu-check.py

@@ -59,7 +59,11 @@ def decoder(mode):
     choices=[]
     for device in sorted(Path('/dev/dri').glob('renderD*')):
         try: vendor=Path('/sys/class/drm',device.name,'device/vendor').read_text().strip()
-        except OSError: continue
+        except OSError:
+            # LXC can expose a render node without its host PCI sysfs tree.
+            # Only try the explicitly mapped Intel node, still test FFmpeg below.
+            if str(device)!=os.getenv('PTZ_INTEL_RENDER'): continue
+            vendor='0x8086'
         brand={'0x8086':'intel','0x1002':'amd'}.get(vendor)
         if brand and mode in ('auto',brand):
             choices.append(('-hwaccel','vaapi','-hwaccel_device',str(device)))
