@@ -1,4 +1,18 @@
-# PTZ Studio 4.8.1 i Proxmox LXC
+# Skapa CT automatiskt med create-ct.sh 4.8.2
+
+Kör som root i **Proxmox-nodens Shell** på x86-64. Skriptet skapar en ny CT med PTZ Studio 4.8.1 låst till en bestämd Git-version. 4.8.2 avser installationsverktyget. Webbpanelen visar därför 4.8.1.
+
+```bash
+curl -fL https://raw.githubusercontent.com/KaptenIT/PTZ-studio/version/4.8.2/create-ct.sh -o /root/create-ct.sh &&
+bash /root/create-ct.sh
+```
+
+Välj lagring för mall och disk, brygga, eventuell VLAN-tagg, DHCP eller ledig fast IPv4 med prefix och gateway samt IRIZ-adressen. Vid DHCP rekommenderas reservation. Välj Intel om renderD128 erbjuds. Granska sammanfattningen och skriv **ja**. Debian-mallen och paketen kräver internet och DNS. Kör i en interaktiv terminal. Skriptet skapar en oprivilegierad CT med autostart, 4 kärnor, 4 GiB RAM och 12 GiB disk. Det installerar även SSH i gästen och frågar efter nytt lösenord för ptzweb. Använd SSH-kommandot som skrivs ut på din laptop. Webbpanelen på http://127.0.0.1:18080 nås genom tunneln. NDI ingår inte.
+
+Tidigare installationer och kameror kopieras inte automatiskt. Vid fel efter skapandet lämnas CT:n kvar. Använd `pct list` och `pct enter CTID` på noden med det nya numret. En ny körning skapar en ny CT. Vid problem med lösenordsdialogen kan du köra `passwd ptzweb` inuti CT:n. Vid GPU-problem, följ den manuella guiden nedan. Proxmox måste stödja dev0 för automatisk enhetstilldelning. Flödet är testat med simulerade Proxmox-kommandon.
+
+## Manuell installation i befintlig CT
+
 
 Använd en ny **oprivilegierad Debian 13 Standard CT, amd64** med systemd. Ingen Docker, nesting eller privilegierad CT behövs. Börja med 4 kärnor, 4 GB RAM och 12 GB disk. Det är ett startförslag. Välj rätt brygga och VLAN för kamerorna, en egen stabil IP, DNS, internet för installationen och Start at boot. Använd en separat CT som du litar på. LXC delar värdens kärna.
 
