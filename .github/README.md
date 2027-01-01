@@ -1,6 +1,6 @@
 # PTZ Studio
 
-[Senaste version 4.7](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.7) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.7/START.md)
+[Senaste version 4.7.1](https://github.com/KaptenIT/PTZ-Studio/tree/version/4.7.1) · [Installation](https://github.com/KaptenIT/PTZ-Studio/blob/version/4.7.1/START.md)
 
 Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på föregående version.
 
@@ -16,6 +16,7 @@ Kamerastyrning, multiview och tally för Linux. Varje versionsgren bygger på f�
 
 ## Versioner
 
+- [PTZ Studio 4.7.1 – Docker Compose för Linux och Proxmox](https://github.com/KaptenIT/PTZ-studio/tree/version/4.7.1)
 - [PTZ Studio 4.7 – Bildkontroll och automatisk säkerhetskopiering](https://github.com/KaptenIT/PTZ-studio/tree/version/4.7)
 - [PTZ Studio 4.6 – Kamerafrekvens och bildformat inför SDI-produktion](https://github.com/KaptenIT/PTZ-studio/tree/version/4.6)
 - [PTZ Studio 4.5 – Sensorvärden och IRIZ-styrning](https://github.com/KaptenIT/PTZ-studio/tree/version/4.5)
