@@ -90,7 +90,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 <form id="gridform">
 <div class="checks"><label><input id="gweb" type="checkbox"> Webbvideo</label><label><input id="grtsp" type="checkbox"> RTSP</label><label><input id="gndi" type="checkbox"> NDI</label></div>
 <div class="checks"><label><input type="checkbox" id="gstudio"> Produktionsläge · prioritera styrning och IRIZ framför multivyn</label><label><input type="checkbox" id="gsleep"> Vila utan tittare · RTSP och NDI</label></div>
-<label><input id="geconomy" type="checkbox"> Spara CPU · snabbare RTSP-kodning och 360p25 från Axis när ingen NDI-bild delas</label>
+<label><input id="geconomy" type="checkbox"> Spara CPU · provar VAAPI för multivyn om Intel valts, snabbare RTSP-kodning och 360p25 från Axis när ingen NDI-bild delas</label>
 <div class="formrow"><label>Layout<select id="glayout"><option>2x2</option><option>3x3</option><option>4x3</option><option value="pv4">Preview + Program · 1 × 4</option><option value="pv8">Preview + Program · 2 × 4</option><option value="pv16">Preview + Program · 2 × 8</option></select></label>
 <label>Upplösning<select id="gheight"><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select></label>
 <label>Bildfrekvens (fps)<select id="gfps"><option>15</option><option selected>25</option><option>30</option></select></label>
@@ -220,7 +220,7 @@ textarea{width:100%;resize:vertical;background:#101a24;color:var(--text);border:
 </form>
 </section>
 </div>
-<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.7.1</footer>
+<footer><a href="https://ndi.video/" target="_blank" rel="noopener noreferrer">NDI®</a> is a registered trademark of Vizrt NDI AB. · PTZ Studio 4.8</footer>
 </main>
 <script>
 "use strict";

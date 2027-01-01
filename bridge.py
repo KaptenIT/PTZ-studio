@@ -825,10 +825,13 @@ class Handler(BaseHTTPRequestHandler):
                     g.view_until=time.monotonic()+2
                     pair=g.jpeg
                     if not pair or pair[0]==seq:
-                        g.stop.wait(.005)
+                        with g.ready:
+                            g.ready.wait_for(lambda: g.jpeg is not pair or g.stop.is_set(),.5)
                         continue
                     seq,jpeg=pair
-                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+str(len(jpeg)).encode()+b"\r\n\r\n"+jpeg+b"\r\n")
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "+str(len(jpeg)).encode()+b"\r\n\r\n")
+                    self.wfile.write(jpeg)
+                    self.wfile.write(b"\r\n")
             except OSError: pass
         elif self.path == "/api/capacity":
             self.reply(200,self.server.manager.capacity.snapshot())

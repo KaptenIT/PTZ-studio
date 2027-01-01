@@ -83,6 +83,7 @@ class Grid:
         self.timings={}
         self.lock=threading.Lock()
         self.threads=[]
+        self.ready=threading.Condition()
         self.latest=None
         self.jpeg=None
         self.view_until=0
@@ -125,6 +126,7 @@ class Grid:
 
     def close(self):
         self.stop.set()
+        with self.ready: self.ready.notify_all()
         with self.lock:
             for p in self.processes: p.kill()
         for t in self.threads: t.join(1)
@@ -166,9 +168,20 @@ class Grid:
             if self.owners.get(k)==key and stream.status()['state']=='live':
                 return getattr(stream,'tap_path',None)
 
+    def input_size(self,key):
+        # A floating bus may pick any source. Fixed buses can share a decoder
+        # with their thumbnails, including aliases for the same input.
+        if self.bus and (not all(self.fixed) or any(self.owners.get(k)==key for k in self.fixed)):
+            row=self.rows[key]
+            feed=row.get('feed','auto')
+            small=feed=='640x360' or (feed=='shared' and row.get('substream')=='640x360')
+            if small and self.h>720: return 640,360
+            return self.w//2,self.h//2
+        return self.tw,self.th
+
     def input(self,key):
         row=self.rows[key]
-        w,h=(self.w//2,self.h//2) if self.bus else (self.tw,self.th)
+        w,h=self.input_size(key)
         source=row['url']
         transport=row['transport']
         feed=row.get('feed','auto')
@@ -324,7 +337,10 @@ class Grid:
                 continue
             canvas=self.render(now,font)
             seq+=1
-            self.latest=(seq,canvas,canvas.tobytes() if self.c['ndi'] or self.c['rtsp'] else None)
+            data=canvas.tobytes() if self.requested('rtsp') or self.requested('ndi') else None
+            with self.ready:
+                self.latest=(seq,canvas,data)
+                self.ready.notify_all()
             self.measure('Bildmix',now)
             count+=1
             if now-start>=2:
@@ -336,10 +352,30 @@ class Grid:
                 deadline=time.monotonic()
             self.stop.wait(max(0,deadline-time.monotonic()))
 
+    def intel_encoder(self):
+        # Opt in through the existing Intel + economy choices. Keep IRIZ unchanged.
+        if not self.c.get('economy') or not any(r.get('gpu')=='intel' for r in self.rows.values()):
+            return None
+        flags=relay.decoder('intel')
+        if not flags: return None
+        device=['-vaapi_device',flags[-1]]
+        options=['-vf','format=nv12,hwupload','-c:v','h264_vaapi','-profile:v','constrained_baseline',
+                 '-bf','0','-g',str(self.c['fps']//2),'-async_depth','1']
+        probe=['ffmpeg','-v','error']+device+['-f','lavfi','-i',f"color=s={self.w}x{self.h}:r={self.c['fps']}",
+               '-frames:v','2']+options+['-f','h264','pipe:1']
+        try:
+            stream=sp.check_output(probe,stderr=sp.DEVNULL,timeout=4)
+        except (OSError,sp.SubprocessError):
+            return None
+        # H.264 SPS followed by profile_idc 66 (Baseline).
+        return (device,options) if bytes.fromhex('0000016742') in stream else None
+
     def output(self,out):
         fps=self.c['fps']
         rate=str(self.c['mbps'])+'M'
         raw=['ffmpeg','-v','error','-filter_threads','1','-f','rawvideo','-pix_fmt','rgb24','-s',f'{self.w}x{self.h}','-r',str(fps),'-i','pipe:0','-an','-threads','2']
+        intel=None
+        checked=False
         while not self.stop.is_set():
             if out=='rtsp' and not self.requested(out):
                 self.status[out]='Vilar'
@@ -349,9 +385,13 @@ class Grid:
             self.status[out]='Startar'
             try:
                 if out=='rtsp':
-                    p=self.spawn(raw+['-c:v','libx264','-preset',('ultrafast' if self.c.get('economy') else 'veryfast'),'-tune','zerolatency','-profile:v','baseline',
-                        '-pix_fmt','yuv420p','-bf','0','-g',str(fps//2),'-x264-params','repeat-headers=1',
-                        '-b:v',rate,'-maxrate',rate,'-bufsize',rate,'-f','rtsp','-rtsp_transport',self.transport,
+                    if not checked:
+                        intel=self.intel_encoder()
+                        checked=True
+                    self.status['Kodare']='Intel VAAPI' if intel else 'CPU'
+                    encode=raw[:3]+intel[0]+raw[3:]+intel[1] if intel else raw+['-c:v','libx264','-preset',('ultrafast' if self.c.get('economy') else 'veryfast'),'-tune','zerolatency','-profile:v','baseline',
+                        '-pix_fmt','yuv420p','-bf','0','-g',str(fps//2),'-x264-params','repeat-headers=1']
+                    p=self.spawn(encode+['-b:v',rate,'-maxrate',rate,'-bufsize',rate,'-f','rtsp','-rtsp_transport',self.transport,
                         'rtsp://127.0.0.1:8554/multiview'],stdin=sp.PIPE)
                 elif out=='ndi':
                     p=self.spawn(raw+['-pix_fmt','uyvy422','-f','rawvideo','pipe:1'],stdin=sp.PIPE,stdout=sp.PIPE)
@@ -377,8 +417,9 @@ class Grid:
                         start=time.monotonic()
                         self.stop.wait(.1)
                         continue
-                    if not frame or seq==frame[0]:
-                        self.stop.wait(.003)
+                    if not frame or seq==frame[0] or (out!='web' and frame[2] is None):
+                        with self.ready:
+                            self.ready.wait_for(lambda: self.latest is not frame or self.stop.is_set(),.1)
                         continue
                     if seq and frame[0]>seq+1:
                         self.skipped[out]=self.skipped.get(out,0)+frame[0]-seq-1
@@ -387,7 +428,9 @@ class Grid:
                     if out=='web':
                         buf=io.BytesIO()
                         image.save(buf,'JPEG',quality=72)
-                        self.jpeg=(seq,buf.getvalue())
+                        with self.ready:
+                            self.jpeg=(seq,buf.getvalue())
+                            self.ready.notify_all()
                         self.delivered+=1
                     else:
                         p.stdin.write(data)
@@ -398,7 +441,11 @@ class Grid:
                     if now-start>=2:
                         self.status[out]=round(count/(now-start),1)
                         count,start=0,now
-            except OSError: self.status[out]='Fel · nytt försök'
+            except OSError:
+                if intel:
+                    intel=None
+                    self.status['Kodare']='CPU · reserv'
+                self.status[out]='Fel · nytt försök'
             finally:
                 self.finish(p)
                 self.finish(q)

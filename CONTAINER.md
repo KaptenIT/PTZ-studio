@@ -1,4 +1,4 @@
-# PTZ Studio 4.7.1 i Docker
+# PTZ Studio 4.8 i Docker
 
 Kör på Linux x86-64 med Docker Engine och Compose v2 som stöder `up --wait`. På Proxmox rekommenderas en egen Debian 13-VM med bryggat nätverkskort på kamerornas VLAN. Börja med 4 vCPU (CPU-typ host) och 4 GB RAM och följ belastningen. Detta är ett startförslag, inte ett uppmätt krav. Installera [Docker Engine och Compose i gästen](https://docs.docker.com/engine/install/debian/). Ingen Docker-installation behövs på Proxmox-värden.
 
@@ -37,7 +37,7 @@ bash container.sh intel
 docker compose exec studio python -c "import relay; print(relay.decoder('intel'))"
 ```
 
-Välj Intel eller Auto i kamerans GPU-inställning. Tom parentes betyder att provavkodningen inte hittade en fungerande Intel-väg. Detta gäller befintlig H.264-avkodning för IRIZ. Kodningen är fortfarande på CPU. Kör samma startkommando med intel vid uppdateringar. Utan argument tas enhetsåtkomsten bort.
+Välj Intel eller Auto i kamerans GPU-inställning. Tom parentes betyder att provavkodningen inte hittade en fungerande Intel-väg. Detta gäller befintlig H.264-avkodning för IRIZ. IRIZ kodas på CPU. Multivyn kan även använda Intel för RTSP-kodning med Spara CPU och Intel valt på minst en kamera i multivyn. Kör samma startkommando med intel vid uppdateringar. Utan argument tas enhetsåtkomsten bort.
 
 ## Flytt och uppdatering
 
