@@ -1,0 +1,6 @@
+services:
+  studio:
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${RENDER_GID:?Använd container.sh intel}"
